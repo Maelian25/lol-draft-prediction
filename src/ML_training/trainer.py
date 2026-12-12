@@ -1,5 +1,6 @@
 import os
-from sklearn.model_selection import train_test_split
+import numpy as np
+from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 import torch
 import torch.nn as nn
@@ -42,9 +43,7 @@ class TrainerClass:
         device=(
             "cuda"
             if torch.cuda.is_available()
-            else "mps"
-            if torch.backends.mps.is_available()
-            else "cpu"
+            else "mps" if torch.backends.mps.is_available() else "cpu"
         ),
         experiment_name="draft_v1",
         patience=5,
@@ -159,12 +158,19 @@ class TrainerClass:
                         y_ban,
                         y_role,
                         y_wr,
-                    ) = [b.to(self.device, non_blocking=True) for b in batch]
+                    ) = [
+                        b.to(self.device, non_blocking=(self.device == "cuda"))
+                        for b in batch
+                    ]
 
                     self.opt.zero_grad()
 
-                    with torch.autocast(self.device, dtype=torch.float32):
-
+                    use_amp = self.device == "cuda"
+                    with torch.autocast(
+                        device_type="cuda" if use_amp else "cpu",
+                        dtype=torch.float16 if use_amp else torch.float32,
+                        enabled=use_amp,
+                    ):
                         champ_logits, role_logits, wr_logits = self.model(
                             X,
                             bp,
@@ -178,24 +184,19 @@ class TrainerClass:
                             side,
                             phase,
                         )
-
-                        # Champ loss
-                        y_champ = torch.where(phase == 1, y_pick, y_ban)
-                        loss_c = self.loss_champ(champ_logits, y_champ)
-
-                        # Role loss and winrate loss
-                        mask = phase == 1
-
-                        loss_r = torch.tensor(0.0, device=self.device)
-                        loss_w = torch.tensor(0.0, device=self.device)
-
-                        if mask.any():
-                            loss_r = self.loss_role(role_logits[mask], y_role[mask])
-                            loss_w = self.loss_wr(
-                                wr_logits[mask].squeeze(-1), y_wr[mask]
+                        y_champ, mask, loss_c, loss_r, loss_w, loss = (
+                            self._compute_losses(
+                                champ_logits,
+                                role_logits,
+                                wr_logits,
+                                y_pick,
+                                y_ban,
+                                y_role,
+                                y_wr,
+                                step_idx,
+                                phase,
                             )
-
-                        loss = self.mtl_loss(loss_c, loss_r, loss_w)
+                        )
 
                     self.scaler.scale(loss).backward()
                     self.scaler.step(self.opt)
@@ -299,14 +300,10 @@ class TrainerClass:
                 )
                 break
 
-        os.rename(
-            self.model_filename,
-            "."
-            + self.model_filename.split(".")[1]
-            + "_"
-            + str(self.best_val_metric * 10000)[:4]
-            + ".pth",
-        )
+        if os.path.exists(self.model_filename):
+            base, ext = os.path.splitext(self.model_filename)
+            score_tag = str(int(max(0.0, self.best_val_metric) * 10000)).zfill(4)
+            os.rename(self.model_filename, f"{base}_{score_tag}{ext}")
         torch.cuda.synchronize() if self.device == "cuda" else None
 
     def evaluate(self, epoch):
@@ -326,7 +323,12 @@ class TrainerClass:
             "count_w": 0,
         }
 
-        with torch.no_grad(), torch.autocast(self.device, dtype=torch.float32):
+        use_amp = self.device == "cuda"
+        with torch.no_grad(), torch.autocast(
+            device_type="cuda" if use_amp else "cpu",
+            dtype=torch.float16 if use_amp else torch.float32,
+            enabled=use_amp,
+        ):
             for batch in tqdm(self.val_loader, desc=f"Val Ep {epoch+1}"):
 
                 (
@@ -345,7 +347,10 @@ class TrainerClass:
                     y_ban,
                     y_role,
                     y_wr,
-                ) = [b.to(self.device, non_blocking=True) for b in batch]
+                ) = [
+                    b.to(self.device, non_blocking=(self.device == "cuda"))
+                    for b in batch
+                ]
 
                 champ_logits, role_logits, wr_logits = self.model(
                     X,
@@ -361,22 +366,17 @@ class TrainerClass:
                     phase,
                 )
 
-                # Champ loss
-                y_champ = torch.where(phase == 1, y_pick, y_ban)
-                loss_c = self.loss_champ(champ_logits, y_champ)
-
-                # phase mask
-                mask = phase == 1
-
-                loss_r = torch.tensor(0.0, device=self.device)
-                loss_w = torch.tensor(0.0, device=self.device)
-
-                # Role loss and winrate loss
-                if mask.any():
-                    loss_r = self.loss_role(role_logits[mask], y_role[mask])
-                    loss_w = self.loss_wr(wr_logits[mask].squeeze(-1), y_wr[mask])
-
-                loss = self.mtl_loss(loss_c, loss_r, loss_w)
+                y_champ, mask, _, _, _, loss = self._compute_losses(
+                    champ_logits,
+                    role_logits,
+                    wr_logits,
+                    y_pick,
+                    y_ban,
+                    y_role,
+                    y_wr,
+                    step_idx,
+                    phase,
+                )
 
                 batch_size = X.size(0)
                 val_metrics["loss"] += loss.item() * batch_size
@@ -455,7 +455,12 @@ class TrainerClass:
         for i in range(self.num_epochs):
             self.opt.zero_grad()
 
-            with torch.autocast(self.device, dtype=torch.float32):
+            use_amp = self.device == "cuda"
+            with torch.autocast(
+                device_type="cuda" if use_amp else "cpu",
+                dtype=torch.float16 if use_amp else torch.float32,
+                enabled=use_amp,
+            ):
                 champ_logits, role_logits, wr_logits = self.model(
                     X,
                     bp,
@@ -469,21 +474,17 @@ class TrainerClass:
                     side,
                     phase,
                 )
-
-                y_champ = torch.where(phase == 1, y_pick, y_ban)
-                loss_c = self.loss_champ(champ_logits, y_champ)
-
-                mask_pick = phase == 1
-                loss_r = torch.tensor(0.0, device=self.device)
-                loss_w = torch.tensor(0.0, device=self.device)
-
-                if mask_pick.any():
-                    loss_r = self.loss_role(role_logits[mask_pick], y_role[mask_pick])
-                    loss_w = self.loss_wr(
-                        wr_logits[mask_pick].squeeze(-1), y_wr[mask_pick]
-                    )
-
-                loss = self.mtl_loss(loss_c, loss_r, loss_w)
+                y_champ, mask_pick, _, _, _, loss = self._compute_losses(
+                    champ_logits,
+                    role_logits,
+                    wr_logits,
+                    y_pick,
+                    y_ban,
+                    y_role,
+                    y_wr,
+                    step_idx,
+                    phase,
+                )
 
             self.scaler.scale(loss).backward()
             self.scaler.step(self.opt)
@@ -512,12 +513,52 @@ class TrainerClass:
                     )
                     return
 
+    def _compute_losses(
+        self,
+        champ_logits,
+        role_logits,
+        wr_logits,
+        y_pick,
+        y_ban,
+        y_role,
+        y_wr,
+        step_idx,
+        phase,
+    ):
+        """Compute multi-task losses with label smoothing and step-weighted winrate."""
+        y_champ = torch.where(phase == 1, y_pick, y_ban)
+        loss_c = self.loss_champ(champ_logits, y_champ)
+
+        mask = (phase == 1) & (step_idx >= 6)
+        loss_r = torch.tensor(0.0, device=self.device)
+        loss_w = torch.tensor(0.0, device=self.device)
+
+        if mask.any():
+            loss_r = self.loss_role(role_logits[mask], y_role[mask])
+            raw_wr_loss = self.loss_wr(wr_logits[mask].squeeze(-1), y_wr[mask])
+            step_weights = (step_idx[mask].float() / 19.0).clamp(min=0.25)
+            loss_w = (raw_wr_loss * step_weights).mean()
+
+        loss = self.mtl_loss(loss_c, loss_r, loss_w)
+        return y_champ, mask, loss_c, loss_r, loss_w, loss
+
     def __build_dataset(self):
 
         dataset = DraftDataset(self.data_folder, self.data_file)
-        idx_train, idx_val = train_test_split(
-            range(len(dataset)), test_size=0.2, random_state=42
-        )
+        indices = np.arange(len(dataset))
+        if dataset.match_ids is not None and len(dataset.match_ids) == len(dataset):
+            splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+            idx_train_arr, idx_val_arr = next(
+                splitter.split(indices, groups=dataset.match_ids)
+            )
+            idx_train = idx_train_arr.tolist()
+            idx_val = idx_val_arr.tolist()
+            self.logger.info("Using match_id GroupShuffleSplit (no data leakage)")
+        else:
+            idx_train, idx_val = train_test_split(
+                indices.tolist(), test_size=0.2, random_state=42
+            )
+            self.logger.warning("match_ids missing; falling back to random step split")
 
         train_subset = Subset(dataset, idx_train)
         val_subset = Subset(dataset, idx_val)
@@ -526,14 +567,15 @@ class TrainerClass:
             train_subset,
             batch_size=self.batch_size,
             shuffle=True,
-            num_workers=0,  # Windows-compatible: avoid multiprocessing
-            pin_memory=True,
+            num_workers=0,  # Windows/macOS-compatible: avoid multiprocessing
+            pin_memory=(self.device == "cuda"),
             drop_last=True,
         )
         self.val_loader = DataLoader(
             val_subset,
             batch_size=self.batch_size,
-            shuffle=True,
+            shuffle=False,
+            pin_memory=(self.device == "cuda"),
         )
 
         self.logger.info("Succesfully built dataset")
@@ -585,11 +627,12 @@ class TrainerClass:
             milestones=[clamped_warmup_steps],
         )
 
-        self.scaler = torch.GradScaler(self.device)
+        use_amp = self.device == "cuda"
+        self.scaler = torch.GradScaler("cuda", enabled=use_amp)
 
-        self.loss_champ = nn.CrossEntropyLoss()
+        self.loss_champ = nn.CrossEntropyLoss(label_smoothing=0.05)
         self.loss_role = nn.CrossEntropyLoss()
-        self.loss_wr = nn.BCEWithLogitsLoss()
+        self.loss_wr = nn.BCEWithLogitsLoss(reduction="none")
 
     def __save_checkpoint(self, epoch, metric):
         """Save best model (Top-10 Acc)"""

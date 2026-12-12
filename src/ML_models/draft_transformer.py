@@ -1,6 +1,6 @@
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torch
 
 from src.ML_models.utils import head_mlp
 
@@ -22,11 +22,20 @@ class DraftTransformer(nn.Module):
         self.d_model = d_model
         self.pad_idx = num_champions
 
-        # Champion, slot position, step, side, and phase embeddings
+        # Champion, slot position, segment (bp/rp/bb/rb), step, side, and phase embeddings
         self.champ_embedding = nn.Embedding(
             num_champions + 1, d_model, padding_idx=num_champions
         )
         self.pos_embedding = nn.Embedding(20, d_model)
+        self.segment_embedding = nn.Embedding(4, d_model)
+        self.register_buffer(
+            "segment_ids",
+            torch.tensor(
+                [0] * 5 + [1] * 5 + [2] * 5 + [3] * 5, dtype=torch.long
+            ).unsqueeze(0),
+            persistent=False,
+        )
+
         self.step_embedding = nn.Embedding(max_steps, d_model)
         self.side_embedding = nn.Embedding(2, d_model)
         self.phase_embedding = nn.Embedding(2, d_model)
@@ -47,14 +56,22 @@ class DraftTransformer(nn.Module):
             encoder_layer, num_layers=num_layers, enable_nested_tensor=False
         )
 
-        # Heads
+        # Projection for [blue_syn, red_syn, counter] static features
+        stats_dim = max(16, d_model // 4)
+        self.stats_proj = nn.Sequential(
+            nn.Linear(3, stats_dim),
+            nn.GELU(),
+        )
+
+        # Separate pick and ban heads, plus role and winrate heads
         self.pick_head = head_mlp("pick", d_model, num_champions + 1)
+        self.ban_head = head_mlp("ban", d_model, num_champions + 1)
         self.role_head = head_mlp("role", d_model, num_roles)
-        self.wr_head = head_mlp("wr", d_model, 1)
+        self.wr_head = head_mlp("wr", d_model + stats_dim, 1)
 
     def forward(
         self,
-        _,
+        X_static,
         blue_picks,
         red_picks,
         blue_bans,
@@ -72,9 +89,9 @@ class DraftTransformer(nn.Module):
         input_ids = torch.cat([blue_picks, red_picks, blue_bans, red_bans], dim=1).long()
         x = self.champ_embedding(input_ids)
 
-        # Positional Embedding
+        # Positional & Segment Embeddings
         positions = torch.arange(input_ids.size(1), device=input_ids.device).unsqueeze(0)
-        x = x + self.pos_embedding(positions)
+        x = x + self.pos_embedding(positions) + self.segment_embedding(self.segment_ids)
 
         # Step, side, and phase conditioning
         step_emb = self.step_embedding(step_idx.long().view(-1))
@@ -99,13 +116,25 @@ class DraftTransformer(nn.Module):
         # Preds from CLS token
         context = x_out[:, 0, :]
 
-        wr_pred = self.wr_head(context)
-        champ_logits = self.pick_head(context)
+        # Extract [blue_syn, red_syn, counter] from X_static[:, -4:-1]
+        if X_static is not None and X_static.size(1) >= 4:
+            draft_stats = X_static[:, -4:-1].float()
+        else:
+            draft_stats = torch.zeros(
+                (batch_size, 3), dtype=context.dtype, device=context.device
+            )
+        stats_feat = self.stats_proj(draft_stats)
+
+        wr_pred = self.wr_head(torch.cat([context, stats_feat], dim=1))
+        pick_logits = self.pick_head(context)
+        ban_logits = self.ban_head(context)
         role_logits = self.role_head(context)
 
-        # Mask unavailable champions & roles
+        # Select pick or ban head per sample and mask unavailable choices
+        champ_logits = torch.where(phase.view(-1, 1) == 1, pick_logits, ban_logits)
         champ_logits = self.__apply_mask(champ_logits, champ_mask)
-        final_role_mask = torch.where(side == 1, b_role_mask, r_role_mask)
+
+        final_role_mask = torch.where(side.view(-1, 1) == 1, b_role_mask, r_role_mask)
         role_logits = self.__apply_mask(role_logits, final_role_mask)
 
         return champ_logits, role_logits, wr_pred

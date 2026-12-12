@@ -92,6 +92,7 @@ def preprocess_and_save(df: Any, rebuild=True):
                 "t_ban": t_ban,
                 "t_role": t_role,
                 "t_wr": t_wr,
+                "match_ids": df["match_id"].tolist() if "match_id" in df.columns else None,
             },
             save_path,
         )
@@ -134,7 +135,7 @@ class MultiTaskLossWrapper(nn.Module):
     def __init__(self, vec_init, requires_grad):
         super().__init__()
 
-        initial_log_vars = torch.tensor(vec_init, device="cuda:0")
+        initial_log_vars = torch.tensor(vec_init, dtype=torch.float32)
         self.log_vars = nn.Parameter(initial_log_vars, requires_grad=requires_grad)
 
     def forward(self, loss_champ, loss_role, loss_win):

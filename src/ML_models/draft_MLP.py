@@ -77,9 +77,9 @@ class DraftMLPModel(nn.Module):
         if mode == "learnable":
             self.__init_embeddings()
 
-            # 20 picks/bans + side_embedding + step_embedding
+            # 20 picks/bans + side_embedding + step_embedding + 3 synergy/counter stats
             input_dim = (
-                4 * self.team_size * embed_size + step_embed_size + step_embed_size
+                4 * self.team_size * embed_size + step_embed_size + self.side_embed_size + 3
             )
 
         self.logger.info(f"Input dim using {mode} mode : {input_dim}")
@@ -121,6 +121,12 @@ class DraftMLPModel(nn.Module):
             rb_emb = self.champ_embedding(rb).flatten(1)
             step_emb = self.step_embedding(step.long())
             side_embed = self.side_embedding(side.squeeze(1))
+            if X_static is not None and X_static.size(1) >= 4:
+                draft_stats = X_static[:, -4:-1].float()
+            else:
+                draft_stats = torch.zeros(
+                    (bp.size(0), 3), dtype=bp_emb.dtype, device=bp_emb.device
+                )
 
             X = torch.cat(
                 [
@@ -130,6 +136,7 @@ class DraftMLPModel(nn.Module):
                     rb_emb,
                     side_embed,
                     step_emb,
+                    draft_stats,
                 ],
                 dim=1,
             )
@@ -168,8 +175,8 @@ class DraftMLPModel(nn.Module):
                     fan_in, _ = nn.init._calculate_fan_in_and_fan_out(m.weight)
                     bound = 1 / math.sqrt(fan_in)
                     nn.init.uniform_(m.bias, -bound, bound)
-                elif isinstance(m, nn.Embedding):
-                    nn.init.normal_(m.weight, mean=0.0, std=0.01)
+            elif isinstance(m, nn.Embedding):
+                nn.init.normal_(m.weight, mean=0.0, std=0.01)
 
     def __init_embeddings(self):
         self.champ_embedding = nn.Embedding(

@@ -44,6 +44,7 @@ class DraftDataset(Dataset):
         self.t_ban = data["t_ban"]
         self.t_role = data["t_role"]
         self.t_wr = data["t_wr"]
+        self.match_ids = data.get("match_ids")
 
         self.X_static = torch.cat(
             [
