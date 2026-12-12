@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 from src.utils.logger_config import get_logger
 
-logger = get_logger(__name__, "draft_api.log")
+logger = get_logger("ModelHub", "draft_api.log", consolidated_file=None)
 
 DEFAULT_MODELS_DIR = "./app/backend/models"
 

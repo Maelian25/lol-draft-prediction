@@ -1,9 +1,11 @@
 import argparse
 from datetime import datetime, timezone
 import os
+from time import perf_counter
 
 from src.pipeline import *
 from src.utils import *
+from src.utils.logger_config import log_section
 
 logger = get_logger("Main", "main_file.log")
 
@@ -76,9 +78,18 @@ def main():
         dt = datetime.strptime(args.since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         start_time = int(dt.timestamp())
 
+    t_pipeline_start = perf_counter()
     try:
-        logger.info("Starting pipeline")
+        log_section(logger, "Pipeline Start")
+        logger.info(
+            f"Config: model={args.model} | patches={args.patches or 'auto'} | "
+            f"since={args.since or 'none'} | game_count={args.game_count} | "
+            f"match_workers={args.match_workers} | no_scrape={args.no_scrape} | "
+            f"no_analysis={args.no_analysis} | no_train={args.no_train} | rebuild={args.rebuild}"
+        )
 
+        log_section(logger, "Stage 1: Scraping / Loading")
+        t0 = perf_counter()
         df_world = scrape_world_data(
             max_workers=args.max_workers,
             no_scrape=args.no_scrape,
@@ -87,7 +98,10 @@ def main():
             start_time=start_time,
             match_workers=args.match_workers,
         )
+        logger.info(f"Stage 1 finished in {perf_counter() - t0:.1f}s ({len(df_world)} matches)")
 
+        log_section(logger, "Stage 2: Analysis & Matrices")
+        t1 = perf_counter()
         matches_states = run_analysis(
             df_world,
             patches=args.patches,
@@ -95,13 +109,17 @@ def main():
             plot=not args.no_plots,
             rebuild=args.rebuild,
         )
+        logger.info(f"Stage 2 finished in {perf_counter() - t1:.1f}s ({len(matches_states)} draft states)")
 
         if not args.no_train:
+            log_section(logger, f"Stage 3: Training ({args.model})")
+            t2 = perf_counter()
             if args.model == "both":
                 run_training(matches_states, rebuild=args.rebuild, model_choice="mlp")
                 run_training(matches_states, rebuild=False, model_choice="transformer")
             else:
                 run_training(matches_states, rebuild=args.rebuild, model_choice=args.model)
+            logger.info(f"Stage 3 finished in {perf_counter() - t2:.1f}s")
         else:
             logger.info("Training skipped (--no-train)")
 
@@ -110,7 +128,7 @@ def main():
         raise
 
     finally:
-        logger.info("Pipeline finished")
+        logger.info(f"Pipeline finished in {perf_counter() - t_pipeline_start:.1f}s")
         os._exit(0)
 
 

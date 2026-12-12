@@ -1,9 +1,11 @@
 import os
+from time import perf_counter
 import numpy as np
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 from torch.utils.data import DataLoader, Subset
 from torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR
@@ -70,15 +72,17 @@ class TrainerClass:
         os.makedirs(self.save_dir, exist_ok=True)
 
         self.model: DraftMLPModel | DraftTransformer = model.to(device)
+        n_params = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
 
-        self.logger.info(f"PyTorch version: {torch.__version__}")
-        self.logger.info(f"CUDA available: {torch.cuda.is_available()}")
         gpu_name = (
-            torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU"
+            torch.cuda.get_device_name(0)
+            if torch.cuda.is_available()
+            else ("Apple Silicon MPS" if device == "mps" else "CPU")
         )
-        self.logger.info(f"GPU name: {gpu_name}")
-
-        self.logger.info(f"Succesfully loaded model : {self.model.__class__.__name__}")
+        self.logger.info(
+            f"Model={self.model.__class__.__name__} ({n_params:,} params) | "
+            f"PyTorch={torch.__version__} | Device={device} ({gpu_name})"
+        )
 
         self.__build_dataset()
         self.__training_fns()
@@ -118,8 +122,10 @@ class TrainerClass:
         self.model.train()
 
         for epoch in range(self.num_epochs):
+            t_ep = perf_counter()
+            current_lr = self.opt.param_groups[0]["lr"]
             self.logger.info(
-                f"Started training for Epoch {epoch + 1}/{self.num_epochs}"
+                f"Epoch {epoch + 1:02d}/{self.num_epochs:02d} started (lr={current_lr:.2e})"
             )
 
             epoch_metrics = {
@@ -271,14 +277,20 @@ class TrainerClass:
                 "wr_mae": epoch_metrics["wr_mae"] / max(1, epoch_metrics["count_w"]),
             }
 
-            self.logger.info(f"TRAIN RESULTS Ep {epoch+1}:")
-
             for k, v in avg_metrics.items():
                 self.writer.add_scalar(f"Train/{k}", v, epoch)
-                if k == "loss":
-                    self.logger.info(f"  > {k} : {v:.4f}")
-                else:
-                    self.logger.info(f"  > {k} : {v:.2%}")
+
+            mtl_w = torch.exp(-self.mtl_loss.log_vars.detach()).tolist()
+            self.logger.info(
+                f"[Train Ep {epoch + 1:02d}] {perf_counter() - t_ep:.1f}s | "
+                f"Loss={avg_metrics['loss']:.4f} | "
+                f"Top1={avg_metrics['acc_champ_top1']:.2%} "
+                f"Top5={avg_metrics['acc_champ_top5']:.2%} "
+                f"Top10={avg_metrics['acc_champ_top10']:.2%} | "
+                f"Role={avg_metrics['acc_role']:.2%} | "
+                f"WR_MAE={avg_metrics['wr_mae']:.4f} | "
+                f"MTL=[{mtl_w[0]:.2f}, {mtl_w[1]:.2f}, {mtl_w[2]:.2f}]"
+            )
 
             # Validation & Early Stopping
             val_top10_acc = self.evaluate(epoch)
@@ -439,14 +451,19 @@ class TrainerClass:
             / max(1, val_metrics["count_w_late"]),
         }
 
-        self.logger.info(f"VAL RESULTS Ep {epoch+1}:")
-        # LOGGING TENSORBOARD (Validation)
         for k, v in avg_val.items():
             self.writer.add_scalar(f"Val/{k}", v, epoch)
-            if k == "loss":
-                self.logger.info(f"  > {k} : {v:.4f}")
-            else:
-                self.logger.info(f"  > {k} : {v:.2%}")
+
+        self.logger.info(
+            f"[Val   Ep {epoch + 1:02d}] "
+            f"Loss={avg_val['loss']:.4f} | "
+            f"Top1={avg_val['acc_champ_top1']:.2%} "
+            f"Top5={avg_val['acc_champ_top5']:.2%} "
+            f"Top10={avg_val['acc_champ_top10']:.2%} | "
+            f"Role={avg_val['acc_role']:.2%} | "
+            f"WR_MAE={avg_val['wr_mae']:.4f} | "
+            f"LateWR(step>=16): MAE={avg_val['wr_mae_late']:.4f} Acc={avg_val['wr_acc_late']:.2%}"
+        )
 
         self.model.train()
         return avg_val["acc_champ_top10"]
@@ -579,6 +596,19 @@ class TrainerClass:
 
         return bp, rp, bb, rb
 
+    def _masked_champ_loss(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Compute label-smoothed cross-entropy strictly over unmasked (available) champions."""
+        valid = logits > -1e8
+        n_valid = valid.sum(dim=-1, keepdim=True).clamp(min=1)
+        smoothing = 0.05
+        smooth_val = smoothing / n_valid
+        target_dist = torch.where(valid, smooth_val, torch.zeros_like(logits))
+        ones = torch.full((targets.size(0), 1), 1.0 - smoothing, dtype=logits.dtype, device=logits.device)
+        target_dist.scatter_(1, targets.unsqueeze(1), target_dist.gather(1, targets.unsqueeze(1)) + ones)
+        log_probs = F.log_softmax(logits, dim=-1)
+        per_sample = -torch.where(valid, target_dist * log_probs, torch.zeros_like(log_probs)).sum(dim=-1)
+        return per_sample.mean()
+
     def _compute_losses(
         self,
         champ_logits,
@@ -591,9 +621,9 @@ class TrainerClass:
         step_idx,
         phase,
     ):
-        """Compute multi-task losses with label smoothing and step-weighted winrate."""
+        """Compute multi-task losses with masked label smoothing and step-weighted winrate."""
         y_champ = torch.where(phase == 1, y_pick, y_ban)
-        loss_c = self.loss_champ(champ_logits, y_champ)
+        loss_c = self._masked_champ_loss(champ_logits, y_champ)
 
         mask = (phase == 1) & (step_idx >= 6)
         loss_r = torch.tensor(0.0, device=self.device)
@@ -651,7 +681,7 @@ class TrainerClass:
             pin_memory=(self.device == "cuda"),
         )
 
-        self.logger.info("Succesfully built dataset")
+        self.logger.info("Successfully built dataset")
 
     def __training_fns(self):
 

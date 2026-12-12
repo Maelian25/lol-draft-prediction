@@ -136,4 +136,10 @@ def scrape_world_data(
     if not df_world_list:
         raise RuntimeError("No data was successfully loaded or scraped.")
 
-    return pd.concat(df_world_list, ignore_index=True)
+    df_world = pd.concat(df_world_list, ignore_index=True)
+    if "game_version" in df_world.columns:
+        patch_counts = df_world["game_version"].value_counts().head(5).to_dict()
+        logger.info(f"World dataset ready: {len(df_world)} rows | top patches={patch_counts}")
+    else:
+        logger.info(f"World dataset ready: {len(df_world)} rows")
+    return df_world
