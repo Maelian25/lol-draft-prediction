@@ -31,9 +31,26 @@ def parse_args():
     )
     parser.add_argument(
         "--model",
-        choices=["transformer", "mlp"],
+        choices=["transformer", "mlp", "both"],
         default="transformer",
-        help="Model to train: 'transformer' (default) or 'mlp'.",
+        help="Model to train: 'transformer' (default), 'mlp', or 'both'.",
+    )
+    parser.add_argument(
+        "--patches",
+        nargs="+",
+        default=None,
+        help="Patch(es) to scrape and analyze (e.g. --patches 16.24 or 16.23 16.24). Defaults to latest patch in data.",
+    )
+    parser.add_argument(
+        "--game-count",
+        type=int,
+        default=100,
+        help="Number of recent ranked games to fetch per player (default: 100).",
+    )
+    parser.add_argument(
+        "--no-plots",
+        action="store_true",
+        help="Disable matplotlib plots during analysis.",
     )
     return parser.parse_args()
 
@@ -45,13 +62,25 @@ def main():
         logger.info("Starting pipeline")
 
         df_world = scrape_world_data(
-            max_workers=args.max_workers, no_scrape=args.no_scrape
+            max_workers=args.max_workers,
+            no_scrape=args.no_scrape,
+            patches=args.patches,
+            game_count=args.game_count,
         )
 
-        matches_states = run_analysis(df_world, no_analysis=args.no_analysis)
+        matches_states = run_analysis(
+            df_world,
+            patches=args.patches,
+            no_analysis=args.no_analysis,
+            plot=not args.no_plots,
+        )
 
         if not args.no_train:
-            run_training(matches_states, rebuild=args.rebuild, model_choice=args.model)
+            if args.model == "both":
+                run_training(matches_states, rebuild=args.rebuild, model_choice="mlp")
+                run_training(matches_states, rebuild=False, model_choice="transformer")
+            else:
+                run_training(matches_states, rebuild=args.rebuild, model_choice=args.model)
         else:
             logger.info("Training skipped (--no-train)")
 

@@ -13,7 +13,11 @@ logger = get_logger("scraper", "data_scraping.log")
 
 
 def get_regional_data_from_api_threaded(
-    region: str, short_name: str, no_scrape: bool = False
+    region: str,
+    short_name: str,
+    no_scrape: bool = False,
+    patches: Optional[List[str]] = None,
+    game_count: int = 100,
 ) -> pd.DataFrame:
     """Return regional data as a DataFrame.
 
@@ -48,10 +52,11 @@ def get_regional_data_from_api_threaded(
             dataset = Dataset(
                 region=region,
                 queue="RANKED_SOLO_5x5",
-                game_count=100,
+                game_count=game_count,
                 player_count=player_count,
                 elo=elo,
                 save_after_iteration=SAVE_AFTER_ITERATION,
+                patches=patches,
             )
 
             matches = dataset.extract_match_data(short_name)
@@ -74,6 +79,8 @@ def scrape_world_data(
     regions: Optional[Dict[str, str]] = None,
     max_workers: Optional[int] = None,
     no_scrape: bool = False,
+    patches: Optional[List[str]] = None,
+    game_count: int = 100,
 ) -> pd.DataFrame:
     """Scrape or load datasets for all regions and return a DataFrame.
 
@@ -92,7 +99,12 @@ def scrape_world_data(
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
             executor.submit(
-                get_regional_data_from_api_threaded, region, short_name, no_scrape
+                get_regional_data_from_api_threaded,
+                region,
+                short_name,
+                no_scrape,
+                patches,
+                game_count,
             ): region
             for region, short_name in regions.items()
         }

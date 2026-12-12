@@ -11,12 +11,22 @@ from src.utils.logger_config import get_logger
 logger = get_logger("analysis", "analysis.log")
 
 
-def run_analysis(df_world: pd.DataFrame,
-                 patches: Optional[List[str]] = None,
-                 no_analysis : bool = False) -> pd.DataFrame:
+def run_analysis(
+    df_world: pd.DataFrame,
+    patches: Optional[List[str]] = None,
+    no_analysis: bool = False,
+    plot: bool = True,
+) -> pd.DataFrame:
     """Run dataset analysis and return the processed match states for training."""
     if patches is None:
-        patches = ["15.22"]
+        if "game_version" in df_world.columns and not df_world["game_version"].dropna().empty:
+            latest_patch = (
+                df_world["game_version"].value_counts().index[0]
+            )
+            patches = [str(latest_patch)]
+            logger.info(f"Auto-selected most frequent patch in dataset: {patches}")
+        else:
+            patches = []
 
     analysis_patch = DatasetAnalysis(df_world, patches)
 
@@ -27,8 +37,8 @@ def run_analysis(df_world: pd.DataFrame,
 
     logger.info("Global data analysis on the dataset")
     try:
-        analysis_patch.global_analysis.get_game_duration_stats(plot=True)
-        analysis_patch.global_analysis.get_patch_distribution(plot=True)
+        analysis_patch.global_analysis.get_game_duration_stats(plot=plot)
+        analysis_patch.global_analysis.get_patch_distribution(plot=plot)
         analysis_patch.global_analysis.get_win_rate_per_side()
     except Exception:
         logger.exception("Error while running global analysis")
@@ -37,12 +47,12 @@ def run_analysis(df_world: pd.DataFrame,
     try:
         pick_rate = (
             analysis_patch.champion_stats.get_champ_pick_or_ban_rate(
-                pick=True, plot=True
+                pick=True, plot=plot
             )
         )
         ban_rate = (
             analysis_patch.champion_stats.get_champ_pick_or_ban_rate(
-                pick=False, plot=True
+                pick=False, plot=plot
             )
         )
 

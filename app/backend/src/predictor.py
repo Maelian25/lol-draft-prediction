@@ -7,7 +7,7 @@ from app.backend.src.utils import download_model_from_hub
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.utils import expand_mask
-from src.utils.champions_helper import champ_id_to_idx_map
+from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
 from src.utils.logger_config import get_logger
 
 # Initialize module logger
@@ -97,12 +97,13 @@ def load_models(
     """
     models: Dict[int, torch.nn.Module] = {}
 
-    logger.info("Loading models on device: %s", device)
+    num_champions = get_num_champions()
+    logger.info("Loading models on device: %s (num_champions=%d)", device, num_champions)
 
     # 1: MLP
     mlp_ckpt, mlp_source = get_checkpoint("mlp", "./app/backend/models")
     model_mlp = DraftMLPModel(
-        num_champions=171,
+        num_champions=num_champions,
         num_roles=5,
         mode="learnable",
         embed_size=96,
@@ -135,7 +136,7 @@ def load_models(
     # 2: Transformer
     tr_ckpt, tr_source = get_checkpoint("transformer", "./app/backend/models")
     model_tr = DraftTransformer(
-        num_champions=171,
+        num_champions=num_champions,
         num_roles=5,
         dim_feedforward=1024,
         nhead=8,
@@ -169,13 +170,15 @@ def load_models(
 
 
 def preprocess_input(
-    data: Any, device: str, num_champions: int = 171
+    data: Any, device: str, num_champions: Optional[int] = None
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, int]]:
     """Convert incoming JSON-like data (champion IDs) into model tensors.
 
     Automatically pads or truncates pick/ban lists to length 5.
     Returns a tuple (tensors_dict, id2idx_map).
     """
+    if num_champions is None:
+        num_champions = get_num_champions()
     id2idx = champ_id_to_idx_map()
     pad_idx = int(id2idx.get("PAD", num_champions))
 

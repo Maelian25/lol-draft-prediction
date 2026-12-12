@@ -1,25 +1,53 @@
+import os
+import shutil
+
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.trainer import TrainerClass
 from src.ML_training.utils import preprocess_and_save
+from src.utils.champions_helper import get_num_champions
 from src.utils.constants import MLP_CHECKPOINTS, TRANSFORMER_CHECKPOINTS
 from src.utils.logger_config import get_logger
 
 logger = get_logger("training", "training.log")
 
 
+def _export_best_backend_model(ckpt_dir: str, model_choice: str) -> None:
+    """Copy the latest/best checkpoint to app/backend/models/{model_choice}_model.pth."""
+    if not os.path.isdir(ckpt_dir):
+        return
+    pth_files = [
+        os.path.join(ckpt_dir, f)
+        for f in os.listdir(ckpt_dir)
+        if f.endswith(".pth")
+    ]
+    if not pth_files:
+        return
+    best_ckpt = max(pth_files, key=os.path.getmtime)
+    backend_dir = "./app/backend/models"
+    os.makedirs(backend_dir, exist_ok=True)
+    target = os.path.join(backend_dir, f"{model_choice}_model.pth")
+    shutil.copy2(best_ckpt, target)
+    logger.info(f"Exported best {model_choice} checkpoint ({best_ckpt}) -> {target}")
+
+
 def run_training(
-    matches_states, rebuild: bool = True, model_choice: str = "transformer"
+    matches_states,
+    rebuild: bool = True,
+    model_choice: str = "transformer",
+    load_from_checkpoint: bool = False,
 ):
     """Prepare models and run training pipelines.
 
     `model_choice` must be either 'transformer' or 'mlp'. Default is 'transformer'.
     """
     preprocess_and_save(matches_states, rebuild=rebuild)
+    num_champions = get_num_champions()
+    logger.info(f"Training {model_choice} with num_champions={num_champions}")
 
     if model_choice == "mlp":
         mlp_model = DraftMLPModel(
-            num_champions=171,
+            num_champions=num_champions,
             num_roles=5,
             mode="learnable",
             embed_size=96,
@@ -38,14 +66,16 @@ def run_training(
             experiment_name="draft_MLP_v1",
             patience=3,
             save_dir=MLP_CHECKPOINTS,
+            load_from_checkpoint=load_from_checkpoint,
         )
 
         mlp_trainer.train()
+        _export_best_backend_model(MLP_CHECKPOINTS, "mlp")
         return
 
     # default: transformer
     transformer_model = DraftTransformer(
-        num_champions=171,
+        num_champions=num_champions,
         num_roles=5,
         dim_feedforward=1024,
         nhead=8,
@@ -65,7 +95,8 @@ def run_training(
         experiment_name="draft_transformer_v2",
         patience=7,
         save_dir=TRANSFORMER_CHECKPOINTS,
-        load_from_checkpoint=True,
+        load_from_checkpoint=load_from_checkpoint,
     )
 
     transformer_trainer.train()
+    _export_best_backend_model(TRANSFORMER_CHECKPOINTS, "transformer")
