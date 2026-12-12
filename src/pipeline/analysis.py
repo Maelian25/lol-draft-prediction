@@ -16,6 +16,7 @@ def run_analysis(
     patches: Optional[List[str]] = None,
     no_analysis: bool = False,
     plot: bool = True,
+    rebuild: bool = False,
 ) -> pd.DataFrame:
     """Run dataset analysis and return the processed match states for training."""
     if patches is None:
@@ -32,7 +33,7 @@ def run_analysis(
 
     if no_analysis:
         logger.info("Skipping analysis as per --no-analysis flag")
-        matches_states = analysis_patch.build_matches_states()
+        matches_states = analysis_patch.build_matches_states(rebuild=rebuild)
         return matches_states
 
     logger.info("Global data analysis on the dataset")
@@ -87,7 +88,7 @@ def run_analysis(
 
     # Champion embeddings similarity check
     try:
-        champ_embeddings = analysis_patch.get_champion_embeddings()
+        champ_embeddings = analysis_patch.get_champion_embeddings(rebuild=rebuild)
 
         def _cos_sim(a, b):
             return (
@@ -114,5 +115,5 @@ def run_analysis(
         logger.exception("Error while computing champion embeddings similarity")
 
     logger.info("Analysis ended for the restricted dataset")
-    matches_states = analysis_patch.build_matches_states()
+    matches_states = analysis_patch.build_matches_states(rebuild=rebuild)
     return matches_states

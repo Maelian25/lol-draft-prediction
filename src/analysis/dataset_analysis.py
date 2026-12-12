@@ -3,6 +3,7 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 from sklearn.discriminant_analysis import StandardScaler
+from sklearn.model_selection import train_test_split
 from tqdm import tqdm
 
 from src.analysis.matrices.counter_matrix import CounterAnalysis
@@ -37,9 +38,28 @@ class DatasetAnalysis:
             self.logger.info(f"Analysing dataset for patch {'-'.join(patches)}")
 
         self.global_analysis = GlobalAnalysis(data, patches)
-        self.champion_stats = ChampionAnalysis(data, patches)
-        self.synergy = SynergyAnalysis(data, patches)
-        self.counter = CounterAnalysis(data, patches)
+
+        clean_df = self.global_analysis.dataset
+        unique_match_ids = clean_df["match_id"].unique()
+        if len(unique_match_ids) >= 5:
+            train_ids, val_ids = train_test_split(
+                unique_match_ids, test_size=0.2, random_state=42
+            )
+            self.train_match_ids = set(train_ids)
+            self.val_match_ids = set(val_ids)
+            train_df = clean_df[clean_df["match_id"].isin(self.train_match_ids)]
+            self.logger.info(
+                f"Computing matrices/embeddings on train split only: "
+                f"{len(self.train_match_ids)} train / {len(self.val_match_ids)} val matches"
+            )
+        else:
+            self.train_match_ids = set(unique_match_ids)
+            self.val_match_ids = set()
+            train_df = clean_df
+
+        self.champion_stats = ChampionAnalysis(train_df, patches=None)
+        self.synergy = SynergyAnalysis(train_df, patches=None)
+        self.counter = CounterAnalysis(train_df, patches=None)
 
         self.logger.info(f"Number of games before clean up {len(data)}")
         self.logger.info(
@@ -113,7 +133,7 @@ class DatasetAnalysis:
 
         # Pre load every matrices needed for computation
         t_compute_start = perf_counter()
-        champion_embeddings = self.get_champion_embeddings()
+        champion_embeddings = self.get_champion_embeddings(rebuild=rebuild)
         champ_id_to_idx = champ_id_to_idx_map()
         pad_idx = champ_id_to_idx["PAD"]
         t_compute_end = perf_counter()
@@ -159,7 +179,7 @@ class DatasetAnalysis:
         self.logger.info("Starting match states generation")
 
         for match in tqdm(
-            self.champion_stats.dataset.itertuples(),
+            self.global_analysis.dataset.itertuples(),
             desc="Match number",
             total=self.global_analysis.num_matches,
         ):
@@ -220,6 +240,7 @@ class DatasetAnalysis:
                         "next_phase": phase_type,
                         "next_side": side,
                         "target_winrate": target_winrate,
+                        "is_val": match_id in self.val_match_ids,
                     }
 
                     if phase_type == "ban":
@@ -311,7 +332,11 @@ class DatasetAnalysis:
 
         scaler = StandardScaler()
         score_cols = ["blue_synergy_score", "red_synergy_score", "counter_score"]
-        df[score_cols] = scaler.fit_transform(df[score_cols])
+        if "is_val" in df.columns and (~df["is_val"]).any():
+            scaler.fit(df.loc[~df["is_val"], score_cols])
+            df[score_cols] = scaler.transform(df[score_cols])
+        else:
+            df[score_cols] = scaler.fit_transform(df[score_cols])
 
         self.logger.info("Match states generation done. Now saving file...")
         self.logger.info(

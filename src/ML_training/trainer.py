@@ -171,6 +171,9 @@ class TrainerClass:
                         dtype=torch.float16 if use_amp else torch.float32,
                         enabled=use_amp,
                     ):
+                        bp, rp, bb, rb = self._augment_draft_batch(
+                            bp, rp, bb, rb, step_idx
+                        )
                         champ_logits, role_logits, wr_logits = self.model(
                             X,
                             bp,
@@ -199,6 +202,8 @@ class TrainerClass:
                         )
 
                     self.scaler.scale(loss).backward()
+                    self.scaler.unscale_(self.opt)
+                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
                     self.scaler.step(self.opt)
                     self.scaler.update()
                     self.scheduler.step()
@@ -318,9 +323,12 @@ class TrainerClass:
             "acc_c_10": 0.0,
             "acc_r": 0.0,
             "wr_mae": 0.0,
+            "wr_mae_late": 0.0,
+            "wr_acc_late": 0.0,
             "count_c": 0,
             "count_r": 0,
             "count_w": 0,
+            "count_w_late": 0,
         }
 
         use_amp = self.device == "cuda"
@@ -405,6 +413,18 @@ class TrainerClass:
                     val_metrics["wr_mae"] += mae
                     val_metrics["count_w"] += n_picks
 
+                    late_mask = (phase == 1) & (step_idx >= 16)
+                    if late_mask.any():
+                        probs_late = torch.sigmoid(wr_logits[late_mask].squeeze(-1))
+                        y_late = y_wr[late_mask]
+                        val_metrics["wr_mae_late"] += (
+                            torch.abs(probs_late - y_late).sum().item()
+                        )
+                        val_metrics["wr_acc_late"] += (
+                            ((probs_late >= 0.5).float() == y_late).sum().item()
+                        )
+                        val_metrics["count_w_late"] += int(late_mask.sum().item())
+
         # Final averages
         avg_val = {
             "loss": val_metrics["loss"] / val_metrics["count_c"],
@@ -413,6 +433,10 @@ class TrainerClass:
             "acc_champ_top10": val_metrics["acc_c_10"] / val_metrics["count_c"],
             "acc_role": val_metrics["acc_r"] / max(1, val_metrics["count_r"]),
             "wr_mae": val_metrics["wr_mae"] / max(1, val_metrics["count_w"]),
+            "wr_mae_late": val_metrics["wr_mae_late"]
+            / max(1, val_metrics["count_w_late"]),
+            "wr_acc_late": val_metrics["wr_acc_late"]
+            / max(1, val_metrics["count_w_late"]),
         }
 
         self.logger.info(f"VAL RESULTS Ep {epoch+1}:")
@@ -513,6 +537,48 @@ class TrainerClass:
                     )
                     return
 
+    @staticmethod
+    def _augment_draft_batch(bp, rp, bb, rb, step_idx):
+        """Apply symmetric permutations on completed double-picks and phase-1 bans."""
+        bp = bp.clone()
+        rp = rp.clone()
+        bb = bb.clone()
+        rb = rb.clone()
+        batch_size = bp.size(0)
+        device = bp.device
+
+        # Permute first 3 bans once ban phase 1 is finished (step >= 6)
+        ban_ready = step_idx >= 6
+        if ban_ready.any():
+            swap_b = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_b.any():
+                bb[swap_b, 0], bb[swap_b, 1] = bb[swap_b, 1].clone(), bb[swap_b, 0].clone()
+                rb[swap_b, 1], rb[swap_b, 2] = rb[swap_b, 2].clone(), rb[swap_b, 1].clone()
+
+        # Swap symmetric double-pick pairs once both picks in the pair are locked
+        r12_ready = (step_idx >= 9) & (torch.rand(batch_size, device=device) < 0.5)
+        if r12_ready.any():
+            rp[r12_ready, 0], rp[r12_ready, 1] = (
+                rp[r12_ready, 1].clone(),
+                rp[r12_ready, 0].clone(),
+            )
+
+        b23_ready = (step_idx >= 11) & (torch.rand(batch_size, device=device) < 0.5)
+        if b23_ready.any():
+            bp[b23_ready, 1], bp[b23_ready, 2] = (
+                bp[b23_ready, 2].clone(),
+                bp[b23_ready, 1].clone(),
+            )
+
+        b45_ready = (step_idx >= 19) & (torch.rand(batch_size, device=device) < 0.5)
+        if b45_ready.any():
+            bp[b45_ready, 3], bp[b45_ready, 4] = (
+                bp[b45_ready, 4].clone(),
+                bp[b45_ready, 3].clone(),
+            )
+
+        return bp, rp, bb, rb
+
     def _compute_losses(
         self,
         champ_logits,
@@ -546,7 +612,14 @@ class TrainerClass:
 
         dataset = DraftDataset(self.data_folder, self.data_file)
         indices = np.arange(len(dataset))
-        if dataset.match_ids is not None and len(dataset.match_ids) == len(dataset):
+        if dataset.is_val is not None and len(dataset.is_val) == len(dataset) and dataset.is_val.any():
+            val_mask = dataset.is_val.numpy()
+            idx_train = indices[~val_mask].tolist()
+            idx_val = indices[val_mask].tolist()
+            self.logger.info(
+                f"Using precomputed match-level split (train={len(idx_train)}, val={len(idx_val)})"
+            )
+        elif dataset.match_ids is not None and len(dataset.match_ids) == len(dataset):
             splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
             idx_train_arr, idx_val_arr = next(
                 splitter.split(indices, groups=dataset.match_ids)
