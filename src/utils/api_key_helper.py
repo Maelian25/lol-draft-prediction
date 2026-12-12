@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import time
 from typing import Optional
 import requests
@@ -18,14 +19,34 @@ _REQUEST_TIMEOUT = 5  # sec
 _WAIT_CHECK_INTERVAL = 15  # sec
 
 
-def load_key_from_file(env_path: str = "secrets/api_keys.key") -> Optional[str]:
+PROJECT_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+
+
+def _resolve_env_path(env_path: str = ".env") -> str:
+    p = Path(env_path)
+    if p.exists():
+        return str(p)
+    if PROJECT_ROOT_ENV.exists():
+        return str(PROJECT_ROOT_ENV)
+    return env_path
+
+
+def invalidate_api_key_cache() -> None:
+    """Force re-validation of the cached Riot API key on next lookup."""
+    global _CACHE_VALID
+    _CACHE_VALID = False
+
+
+def load_key_from_file(env_path: str = ".env") -> Optional[str]:
     """Reloads .env file and returns found key (or None)."""
-    load_dotenv(env_path, override=True)
-    return os.getenv("RIOT_API_KEY")
+    resolved = _resolve_env_path(env_path)
+    load_dotenv(resolved, override=True)
+    key = os.getenv("RIOT_API_KEY")
+    return key.strip().strip('"').strip("'") if key else None
 
 
 # --- Load key dynamically ---
-def get_api_key(env_path="secrets/api_keys.key", retry_if_invalid=True):
+def get_api_key(env_path=".env", retry_if_invalid=True):
     """
     Load Riot API key dynamically from .env.
     If invalid, waits for a new one if retry_if_invalid=True.
@@ -58,9 +79,7 @@ def get_api_key(env_path="secrets/api_keys.key", retry_if_invalid=True):
         return None
 
 
-def wait_for_new_key(
-    env_path="secrets/api_keys.key", check_interval=_WAIT_CHECK_INTERVAL
-):
+def wait_for_new_key(env_path=".env", check_interval=_WAIT_CHECK_INTERVAL):
     """
     Blocks until a valid key appears in the .env file and passes a live test.
     """
@@ -81,7 +100,10 @@ def wait_for_new_key(
             else:
                 logger.warning("New key invalid (401 or 403). Waiting for another...")
         else:
-            logger.debug("No valid key format detected.")
+            logger.warning(
+                "No valid RIOT_API_KEY found in %s (must start with 'RGAPI-').",
+                _resolve_env_path(env_path),
+            )
         time.sleep(check_interval)
 
 

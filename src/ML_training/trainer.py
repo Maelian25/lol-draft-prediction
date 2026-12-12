@@ -39,7 +39,13 @@ class TrainerClass:
         warmup_steps=[500, 2000],
         loss_weights_init=[-0.8, 0.0, 0.5],
         grads_for_weights=True,
-        device="cuda" if torch.cuda.is_available() else "cpu",
+        device=(
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps"
+            if torch.backends.mps.is_available()
+            else "cpu"
+        ),
         experiment_name="draft_v1",
         patience=5,
         save_dir="./data",
@@ -85,16 +91,28 @@ class TrainerClass:
         )
 
         if load_from_checkpoint:
-            checkpoint = torch.load(
-                os.path.join(TRANSFORMER_CHECKPOINTS, "best_model_3579.pth"),
-                map_location=self.device,
+            ckpt_files = sorted(
+                [
+                    os.path.join(self.save_dir, f)
+                    for f in os.listdir(self.save_dir)
+                    if f.endswith(".pth")
+                ],
+                key=os.path.getmtime,
             )
-            self.model.load_state_dict(checkpoint["model_state_dict"])
-            self.opt.load_state_dict(checkpoint["optimizer_state_dict"])
-            self.scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
-            self.best_val_metric = checkpoint["best_val_metric"]
-
-            self.logger.info("Checkpoint successfully loaded !")
+            if ckpt_files:
+                latest_ckpt = ckpt_files[-1]
+                checkpoint = torch.load(
+                    latest_ckpt, map_location=self.device, weights_only=False
+                )
+                self.model.load_state_dict(checkpoint["model_state_dict"])
+                self.opt.load_state_dict(checkpoint["optimizer_state_dict"])
+                self.scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+                self.best_val_metric = checkpoint["best_val_metric"]
+                self.logger.info(f"Checkpoint successfully loaded from {latest_ckpt}!")
+            else:
+                self.logger.warning(
+                    f"load_from_checkpoint=True but no .pth found in {self.save_dir}; starting fresh."
+                )
 
     def train(self):
 

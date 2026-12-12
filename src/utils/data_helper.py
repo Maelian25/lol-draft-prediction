@@ -1,6 +1,8 @@
+from collections import deque
 import json
 import os
-from typing import Any, List, Tuple
+import threading
+from typing import Any, List, Set, Tuple
 import requests
 import time
 import logging
@@ -8,19 +10,92 @@ from datetime import datetime
 import random
 import pandas as pd
 
-from src.utils.api_key_helper import get_api_key, wait_for_new_key
+from src.utils.api_key_helper import (
+    get_api_key,
+    invalidate_api_key_cache,
+    wait_for_new_key,
+)
 from src.utils.logger_config import get_logger
 from src.utils.champions_helper import get_champions_id_name_map
 
-# 100 requests are allowed every 2 minutes, and 20 requests per seconds
-TIME_LIMIT = 120
-REQUEST_LIMIT = 100
+# Riot Dev Key limits: 20 req / 1s and 100 req / 120s (keep a small safety margin)
+SHORT_WINDOW_SEC = 1.0
+SHORT_LIMIT = 18
+LONG_WINDOW_SEC = 120.0
+LONG_LIMIT = 95
 
 logger = get_logger("Helper", "data_helper.log")
 
+_thread_local = threading.local()
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe sliding-window rate limiter respecting Riot's 1s and 120s limits."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._short_calls: deque[float] = deque()
+        self._long_calls: deque[float] = deque()
+
+    def acquire(self) -> None:
+        while True:
+            wait_for = 0.0
+            with self._lock:
+                now = time.monotonic()
+                while self._short_calls and now - self._short_calls[0] >= SHORT_WINDOW_SEC:
+                    self._short_calls.popleft()
+                while self._long_calls and now - self._long_calls[0] >= LONG_WINDOW_SEC:
+                    self._long_calls.popleft()
+
+                if len(self._short_calls) < SHORT_LIMIT and len(self._long_calls) < LONG_LIMIT:
+                    self._short_calls.append(now)
+                    self._long_calls.append(now)
+                    return
+
+                if len(self._short_calls) >= SHORT_LIMIT:
+                    wait_for = max(wait_for, SHORT_WINDOW_SEC - (now - self._short_calls[0]))
+                if len(self._long_calls) >= LONG_LIMIT:
+                    wait_for = max(wait_for, LONG_WINDOW_SEC - (now - self._long_calls[0]))
+
+            time.sleep(min(max(wait_for, 0.05), 5.0))
+
+
+_rate_limiter = _SlidingWindowRateLimiter()
+
+
+def _get_session() -> requests.Session:
+    session = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        _thread_local.session = session
+    return session
+
+
+def get_existing_match_ids(save_dir: str) -> Set[str]:
+    """Scan already-scraped JSON files in ``save_dir`` and return known match IDs."""
+    known: Set[str] = set()
+    if not os.path.isdir(save_dir):
+        return known
+    for fname in os.listdir(save_dir):
+        if not fname.endswith(".json"):
+            continue
+        fpath = os.path.join(save_dir, fname)
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                records = json.load(f)
+            if isinstance(records, list):
+                for rec in records:
+                    mid = rec.get("match_id")
+                    if mid:
+                        known.add(str(mid))
+        except Exception:
+            continue
+    return known
+
 
 def riot_request(url, max_retries=5):
-    """Make a Riot API request with dynamic key reload and retry logic"""
+    """Make a Riot API request with thread-safe rate limiting, session pooling, and key reload."""
+    session = _get_session()
     for attempt in range(max_retries):
         api_key = get_api_key()
         if not api_key:
@@ -28,37 +103,38 @@ def riot_request(url, max_retries=5):
             return None
         headers = {"X-Riot-Token": api_key}
 
+        _rate_limiter.acquire()
         try:
-            resp = requests.get(url=url, headers=headers)
+            resp = session.get(url=url, headers=headers, timeout=15)
         except requests.RequestException as e:
-            logger.error(f"Network error: {e}. Retrying in 5s...")
-            time.sleep(5)
+            logger.error(f"Network error: {e}. Retrying in 3s...")
+            time.sleep(3)
             continue
 
         # Success
         if resp.status_code == 200:
-            time.sleep(TIME_LIMIT / REQUEST_LIMIT)
             return resp.json()
 
+        # Not found (no need to retry)
+        if resp.status_code == 404:
+            return None
+
         # Rate limit reached
-        elif resp.status_code == 429:
-            delay = float(resp.headers.get("Retry-After", 5))
-            logging.warning(f"Rate limited. Sleeping for {delay}s...")
+        if resp.status_code == 429:
+            delay = float(resp.headers.get("Retry-After", 5)) + random.uniform(0.2, 0.8)
+            logger.warning(f"Rate limited (429). Sleeping for {delay:.1f}s...")
             time.sleep(delay)
             continue
 
         # Invalid or expired key
-        elif resp.status_code == 401 or resp.status_code == 403:
+        if resp.status_code in (401, 403):
             logger.error("API key expired or invalid. Waiting for update...")
-            global _CACHE_VALID
-            _CACHE_VALID = False
+            invalidate_api_key_cache()
             wait_for_new_key()
             continue
 
-        else:
-            logging.error(f"Error {resp.status_code} : {resp.text[:200]}")
-            time.sleep(5)
-            continue
+        logger.error(f"Error {resp.status_code} : {resp.text[:200]}")
+        time.sleep(min(2 * (attempt + 1), 10))
 
     logger.critical("Max retries reached. Giving up.")
     return None

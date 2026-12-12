@@ -1,4 +1,5 @@
 from app.backend.src import predictor
+from src.utils.champions_helper import get_num_champions
 
 
 def test_model_shapes_mlp_and_transformer():
@@ -61,7 +62,7 @@ def test_model_shapes_mlp_and_transformer():
 
         champ_logits, role_logits, wr_logits = out
 
-        assert champ_logits.dim() == 2 and champ_logits.size(1) == 171 + 1  # +1 for PAD
+        assert champ_logits.dim() == 2 and champ_logits.size(1) == get_num_champions() + 1  # +1 for PAD
         assert role_logits.dim() == 2 and role_logits.size(1) == 5
         # winrate logits should be (batch, 1) or (batch,)
         assert wr_logits.dim() in (1, 2)

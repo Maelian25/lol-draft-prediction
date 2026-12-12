@@ -1,5 +1,7 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from src.utils.constants import DATASETS_FOLDER
 from src.utils.data_helper import (
+    get_existing_match_ids,
     replace_wrong_ban,
     riot_request,
     save_json_to_dir,
@@ -25,6 +27,8 @@ class Dataset:
         player_count,
         elo,
         save_after_iteration,
+        patches: Optional[List[str]] = None,
+        min_duration_minutes: float = 5.0,
     ) -> None:
         self.region = region
         self.queue = queue
@@ -32,6 +36,8 @@ class Dataset:
         self.player_count = player_count
         self.elo = elo
         self.save_after_iteration = save_after_iteration
+        self.patches = set(patches) if patches else None
+        self.min_duration_minutes = min_duration_minutes
         self.logger = get_logger("Dataset", "data_scrapping.log")
 
         # API's urls
@@ -92,7 +98,7 @@ class Dataset:
         for player_puuid in tqdm(players, desc="Player count"):
             request_url = (
                 f"https://{self.match_host}{self.matches_url}{player_puuid}"
-                f"/ids?count={self.game_count}"
+                f"/ids?queue=420&count={self.game_count}"
             )
             data = riot_request(url=request_url)
 
@@ -121,6 +127,13 @@ class Dataset:
         """Extract detailed data from every match"""
         game_data = []
         match_ids = self.get_match_ids()
+        existing_ids = get_existing_match_ids(f"{DATASETS_FOLDER}/{regionId}")
+        if existing_ids:
+            before = len(match_ids)
+            match_ids = match_ids - existing_ids
+            self.logger.info(
+                f"Skipped {before - len(match_ids)} already-scraped matches on disk."
+            )
         game_missing_ban_count = 0
 
         self.logger.info(f"Extracting data for {len(match_ids)} matches...")
@@ -141,6 +154,22 @@ class Dataset:
 
                 # Ensure that only soloqueues are taken into account
                 if game_info.get("queueId") != 420:
+                    idx -= 1
+                    continue
+
+                raw_version = str(game_info.get("gameVersion", ""))
+                version_parts = raw_version.split(".")
+                game_version = (
+                    f"{version_parts[0]}.{version_parts[1]}"
+                    if len(version_parts) >= 2
+                    else raw_version[:5]
+                )
+                if self.patches and game_version not in self.patches:
+                    idx -= 1
+                    continue
+
+                game_duration_min = round(game_info.get("gameDuration", 0) / 60, 2)
+                if game_duration_min < self.min_duration_minutes:
                     idx -= 1
                     continue
 
@@ -193,10 +222,8 @@ class Dataset:
                 game_data.append(
                     {
                         "match_id": game_id,
-                        "game_version": game_info.get("gameVersion", "")[:5],
-                        "game_duration": round(
-                            game_info.get("gameDuration", 0) / 60, 2
-                        ),
+                        "game_version": game_version,
+                        "game_duration": game_duration_min,
                         "game_creation": convert_unix_timestamp_to_date(
                             game_info.get("gameCreation", 0) / 1000
                         ),
@@ -209,16 +236,17 @@ class Dataset:
 
                 if idx % self.save_after_iteration == 0 and idx != 0:
                     save_json_to_dir(
-                        game_data, "./datasets", regionId, idx, elo=self.elo
+                        game_data, DATASETS_FOLDER, regionId, idx, elo=self.elo
                     )
 
             except Exception as e:
                 self.logger.error(f"Error when dealing with match {game_id}: {e}")
                 continue
 
-        save_json_to_dir(
-            game_data, "./datasets", regionId, len(game_data), elo=self.elo
-        )
+        if game_data:
+            save_json_to_dir(
+                game_data, DATASETS_FOLDER, regionId, len(game_data), elo=self.elo
+            )
 
         self.logger.info(
             f"Extraction finished: {len(game_data)} matches successfully analyzed"

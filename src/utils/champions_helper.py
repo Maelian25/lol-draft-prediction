@@ -1,5 +1,6 @@
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -7,7 +8,30 @@ import requests
 
 from src.utils.logger_config import get_logger
 
-DDRAGONVERSION = "15.20.1"
+DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
+FALLBACK_DDRAGON_VERSION = "16.24.1"
+
+logger = get_logger("Helper", "champions_helper.log")
+
+
+@lru_cache(maxsize=1)
+def get_latest_ddragon_version() -> str:
+    """Fetch the latest Data Dragon version (with env override and offline fallback)."""
+    env_ver = os.getenv("DDRAGON_VERSION", "").strip()
+    if env_ver:
+        return env_ver
+    try:
+        resp = requests.get(DDRAGON_VERSIONS_URL, timeout=10)
+        resp.raise_for_status()
+        versions = resp.json()
+        if isinstance(versions, list) and versions:
+            return str(versions[0])
+    except Exception as err:
+        logger.warning("Could not fetch Data Dragon versions, using fallback %s: %s", FALLBACK_DDRAGON_VERSION, err)
+    return FALLBACK_DDRAGON_VERSION
+
+
+DDRAGONVERSION = get_latest_ddragon_version()
 
 CHAMPION_FILE_URL = (
     f"https://ddragon.leagueoflegends.com/cdn/"
@@ -20,8 +44,6 @@ CHAMPION_SPLASH_BASE_URL = (
     "https://ddragon.leagueoflegends.com/cdn/img/champion/loading"
 )
 LOCAL_CACHE_PATH = Path("./data/representation/ddragon_champions_cache.json")
-
-logger = get_logger("Helper", "champions_helper.log")
 
 
 @lru_cache(maxsize=1)
@@ -87,6 +109,11 @@ def get_champions_list() -> List[Dict[str, Any]]:
         )
     champions.sort(key=lambda c: c["name"])
     return champions
+
+
+def get_num_champions() -> int:
+    """Return the current number of champions in Data Dragon."""
+    return len(get_champions_id_name_map())
 
 
 def champ_id_to_idx_map():
