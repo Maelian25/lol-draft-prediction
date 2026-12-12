@@ -11,7 +11,7 @@ from src.utils.logger_config import get_logger
 DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
 FALLBACK_DDRAGON_VERSION = "16.24.1"
 
-logger = get_logger("Helper", "champions_helper.log")
+logger = get_logger("ChampionsHelper", "champions_helper.log")
 
 
 @lru_cache(maxsize=1)

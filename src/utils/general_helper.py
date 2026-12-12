@@ -6,7 +6,7 @@ import torch
 
 from src.utils.logger_config import get_logger
 
-logger = get_logger("Helper", "general_helper.log")
+logger = get_logger("GeneralHelper", "general_helper.log")
 
 
 def convert_unix_timestamp_to_date(ts):

@@ -11,7 +11,7 @@ from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
 from src.utils.logger_config import get_logger
 
 # Initialize module logger
-logger = get_logger(__name__, "predictor.log")
+logger = get_logger("Predictor", "predictor.log", consolidated_file="draft_api.log")
 
 TRAINING_CHECKPOINT_DIRS = {
     "mlp": ("data/MLP_checkpoints", "mlp"),

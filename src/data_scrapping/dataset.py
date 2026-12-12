@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from time import perf_counter
 from typing import Any, Dict, List, Optional, Set
 from tqdm import tqdm
 
@@ -43,7 +44,10 @@ class Dataset:
         self.min_duration_minutes = min_duration_minutes
         self.start_time = start_time
         self.match_workers = max(1, match_workers)
-        self.logger = get_logger("Dataset", "data_scrapping.log")
+        self.logger = get_logger(
+            f"Dataset.{self.region}.{self.elo}",
+            f"data_scrapping_{self.region.lower()}.log",
+        )
 
         # API's urls
         self.player_list_url = ("/lol/league/v4/{elo}leagues/by-queue/").format(
@@ -237,9 +241,12 @@ class Dataset:
         if shared_seen_ids is not None:
             shared_seen_ids.update(match_ids)
 
+        t_start = perf_counter()
         game_missing_ban_count = 0
+        filtered_out = 0
         self.logger.info(
-            f"Extracting data for {len(match_ids)} matches with {self.match_workers} workers..."
+            f"[{self.region}/{self.elo}] Extracting {len(match_ids)} matches "
+            f"(workers={self.match_workers}, patches={sorted(self.patches) if self.patches else 'all'})"
         )
 
         with ThreadPoolExecutor(max_workers=self.match_workers) as executor:
@@ -249,6 +256,7 @@ class Dataset:
             for future in tqdm(as_completed(futures), total=len(futures), desc="Game count"):
                 parsed = future.result()
                 if not parsed:
+                    filtered_out += 1
                     continue
                 if parsed["missing_ban"]:
                     game_missing_ban_count += 1
@@ -274,10 +282,10 @@ class Dataset:
                 elo=self.elo,
             )
 
+        elapsed = perf_counter() - t_start
+        rate = len(match_ids) / max(elapsed, 1e-6)
         self.logger.info(
-            f"Extraction finished: {len(game_data)} matches successfully analyzed"
-        )
-        self.logger.info(
-            f"Games with at least one missing ban: {game_missing_ban_count}."
+            f"[{self.region}/{self.elo}] Done in {elapsed:.1f}s ({rate:.1f} match/s) | "
+            f"kept={len(game_data)} | filtered={filtered_out} | missing_ban={game_missing_ban_count}"
         )
         return game_data

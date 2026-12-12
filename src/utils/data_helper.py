@@ -25,7 +25,7 @@ SHORT_LIMIT = 18
 LONG_WINDOW_SEC = 120.0
 LONG_LIMIT = 95
 
-logger = get_logger("Helper", "data_helper.log")
+logger = get_logger("DataHelper", "data_helper.log")
 
 _thread_local = threading.local()
 
@@ -164,7 +164,7 @@ def save_json_to_dir(data, dir, region, idx, elo):
 
         with open(filename, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-            logger.info(f"Saving file after {idx} iteration(s)...")
+        logger.info(f"Saved {len(data)} matches to {filename} (total={idx})")
     except IOError as e:
         logger.error(f"Failed to write in file : {e}")
         return None

@@ -12,6 +12,7 @@ Models are loaded at startup and cached for efficient prediction requests.
 
 from contextlib import asynccontextmanager
 import os
+from time import perf_counter
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -23,8 +24,8 @@ from app.backend.src import predictor
 from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
 
-# Initialize logger for the application
-logger = get_logger(__name__, "draft_api.log")
+# Initialize logger for the application (kept separate from training pipeline.log)
+logger = get_logger("DraftAPI", "draft_api.log", consolidated_file=None)
 
 # Model instances cache (populated at startup and reused for all predictions)
 model_instances: dict[int, torch.nn.Module] = {}
@@ -166,6 +167,7 @@ async def predict_draft(data: DraftInput):
             if str(cid).isdigit():
                 used_champ_ids.add(int(cid))
 
+    t0 = perf_counter()
     with torch.no_grad():
         tensors, id2idx = predictor.preprocess_input(data, device=device)
 
@@ -173,7 +175,6 @@ async def predict_draft(data: DraftInput):
             champ_logits, role_logits, wr_logits = predictor.predict_with_model(
                 model, tensors
             )
-            logger.debug("Model inference completed successfully")
         except Exception as e:
             logger.error(f"Model prediction failed: {str(e)}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"Model prediction failed: {e}")
@@ -187,5 +188,12 @@ async def predict_draft(data: DraftInput):
             weights_loaded=weights_loaded,
             next_side=data.next_side,
         )
-        logger.info("Prediction request completed successfully")
+        elapsed_ms = (perf_counter() - t0) * 1000.0
+        top1 = result["top_champions"][0] if result["top_champions"] else None
+        logger.info(
+            f"POST /predict ({elapsed_ms:.1f}ms) | model={meta.get('key', data.model_id)} | "
+            f"step={data.step} side={'BLUE' if data.next_side == 1 else 'RED'} "
+            f"phase={'PICK' if data.next_phase == 1 else 'BAN'} | "
+            f"top1={top1} blue_wr={result['blue_winrate']:.1%}"
+        )
         return result
