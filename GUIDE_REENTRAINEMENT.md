@@ -2,25 +2,36 @@
 
 Ce guide explique comment repartir proprement sur un nouveau patch League of Legends quand tu reprends le projet après plusieurs mois.
 
+> **Important (après mise à jour du modèle / pipeline)** :
+> La structure de `game_states.pt` (`match_ids` pour le split sans data leakage, `target_winrate` toujours exprimé côté Blue Side) ainsi que l'architecture de `DraftTransformer` (`segment_embedding`, `ban_head`, `stats_proj`) et `DraftMLPModel` ont changé.
+> Il est donc **indispensable de supprimer les anciens checkpoints / `game_states.pt`** et de lancer avec `--rebuild` pour repartir sur des poids propres.
+
 ---
 
-## 1. Préparer l'environnement & la clé Riot
+## 1. Préparer l'environnement & le `.env`
 
 1. Active l'environnement Python (`uv` ou `.venv`) :
    ```bash
    source .venv/bin/activate
    ```
-2. Mets à jour ta clé API Riot dans `.env` à la racine du projet :
+2. Copie `.env.example` vers `.env` (aucun dossier `secrets/` n'est nécessaire) et renseigne ta clé Riot Developer :
+   ```bash
+   cp .env.example .env
+   ```
+   Contenu de `.env` :
    ```env
    RIOT_API_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+   DDRAGON_VERSION=
    ```
-3. Vérifie le dernier patch officiel sur Data Dragon (le code récupère automatiquement le dernier patch via `https://ddragon.leagueoflegends.com/api/versions.json`, mais tu peux aussi le forcer avec `DDRAGON_VERSION=16.24.1`).
+
+   - `RIOT_API_KEY` : à renouveler toutes les 24h pour une clé de développement.
+   - `DDRAGON_VERSION` _(optionnel)_ : laisse vide pour récupérer automatiquement le dernier patch Data Dragon (ex. `16.24.1`), ou force une version précise.
 
 ---
 
-## 2. Nettoyer les anciennes données (recommandé pour un nouveau patch)
+## 2. Nettoyer les anciennes données & anciens poids
 
-Pour éviter de mélanger des matchs d'anciens patchs ou d'anciennes matrices (et si de nouveaux champions sont sortis) :
+Pour éviter de mélanger des matchs d'anciens patchs, d'anciennes matrices ou d'anciens poids incompatibles :
 
 ```bash
 rm -rf data/datasets/*
@@ -31,45 +42,58 @@ rm -f data/matrices/counter_matrix.parquet
 rm -f data/matrices/synergy_matrix.parquet
 rm -rf data/MLP_checkpoints/*
 rm -rf data/TRANSFORMER_checkpoints/*
+rm -f app/backend/models/*.pth
 ```
 
 ---
 
 ## 3. Rescraper un patch précis, régénérer les matrices & ré-entraîner
 
+Le scraper utilise :
+
+- Un **rate limiter par région/hôte** (`EUROPE`, `AMERICA`, `KOREA` tournent en parallèle à pleine vitesse, 18 req/1s et 95 req/120s par hôte).
+- Une **déduplication sur disque** : si le scraping est interrompu, le relancer ignore automatiquement les `match_id` déjà sauvegardés dans `data/datasets/`.
+- Un **filtrage Ranked SoloQ (`queue=420`)**, par patch (`--patches`) et sans remakes (`< 5 min`).
+
 ### Option A — Tout en une commande (Scraping + Analyse/Matrices + Entraînement)
 
-Exemple pour scraper uniquement le patch `16.24`, générer les embeddings & matrices (`synergy_matrix`, `counter_matrix`, `game_states`), puis entraîner **les deux modèles** (`mlp` et `transformer`) :
+Exemple pour scraper et entraîner sur **un seul patch** (`16.24`) ou sur **plusieurs patchs récents** (`16.23 16.24`, recommandé pour avoir 2–3× plus de matchs sans diluer la méta) :
 
 ```bash
+# Multi-patch (recommandé : 2 à 3 patchs consécutifs)
+uv run main.py --patches 16.23 16.24 --game-count 100 --no-plots --rebuild --model both
+
+# Ou un seul patch
 uv run main.py --patches 16.24 --game-count 100 --no-plots --rebuild --model both
 ```
 
 Options utiles de `main.py` :
 
-- `--patches 16.24` (ou `--patches 16.23 16.24`) : ne garde que les matchs Ranked SoloQ (`queue=420`) de ce(s) patch(s) et ignore les remakes (`< 5 min`).
-- `--game-count 100` : nombre de parties récentes récupérées par joueur.
+- `--patches 16.23 16.24` : ne garde que les matchs Ranked SoloQ de ce(s) patch(s). Sans `--patches`, le scraper récupère les matchs récents et l'analyse ne retient automatiquement que le patch le plus fréquent du dataset.
+- `--game-count 100` : nombre de parties récentes récupérées par joueur (100 parties couvrent généralement les 2 à 4 derniers patchs).
 - `--no-scrape` : saute le scraping et recharge les JSON déjà présents dans `data/datasets/`.
-- `--no-analysis` : saute les stats/graphes et construit directement `game_states`.
+- `--no-analysis` : saute les stats/graphes et construit uniquement `game_states`.
 - `--no-train` : génère uniquement les données & matrices sans lancer l'entraînement.
 - `--no-plots` : évite l'ouverture de fenêtres matplotlib pendant l'analyse.
-- `--rebuild` : force la reconstruction des tenseurs `game_states.pt`.
+- `--rebuild` : **obligatoire** la première fois pour reconstruire `game_states.pt` (avec `match_ids`, `target_winrate` Blue Side et les nouveaux champions).
 - `--model {transformer,mlp,both}` : choisit le modèle à entraîner.
+
+> **Note multi-patch** : évite de mélanger des patchs trop anciens (gros reworks / changements de saison). Rester sur **2 à 3 patchs consécutifs** donne le meilleur équilibre volume / méta, et les champions récents restent compatibles via Data Dragon.
 
 ### Option B — Étape par étape
 
 ```bash
 # 1. Scraper + générer les matrices & game_states (sans entraîner)
-uv run main.py --patches 16.24 --no-plots --no-train
+uv run main.py --patches 16.23 16.24 --no-plots --no-train
 
-# 2. Entraîner le Transformer (utilise CUDA ou Apple Silicon MPS automatiquement)
-uv run main.py --no-scrape --no-analysis --rebuild --model transformer
+# 2. Reconstruire game_states.pt et entraîner le Transformer (CUDA, Apple Silicon MPS ou CPU auto-détecté)
+uv run main.py --patches 16.23 16.24 --no-scrape --no-analysis --rebuild --model transformer
 
-# 3. Entraîner le MLP
-uv run main.py --no-scrape --no-analysis --model mlp
+# 3. Entraîner le MLP (game_states.pt déjà reconstruit à l'étape 2)
+uv run main.py --patches 16.23 16.24 --no-scrape --no-analysis --model mlp
 ```
 
-À la fin de chaque entraînement, le meilleur checkpoint est automatiquement copié dans :
+À la fin de chaque entraînement, le meilleur checkpoint (évalué sans data leakage via `GroupShuffleSplit` sur `match_id`) est automatiquement copié dans :
 
 - `app/backend/models/transformer_model.pth`
 - `app/backend/models/mlp_model.pth`
@@ -78,7 +102,7 @@ uv run main.py --no-scrape --no-analysis --model mlp
 
 ## 4. Publier les poids gratuitement sur Hugging Face Hub (optionnel)
 
-Pour héberger tes poids gratuitement (sans AWS S3) pour pouvoir les retélécharger depuis n'importe quel serveur :
+Pour héberger les poids gratuitement (sans AWS S3) et pouvoir les retélécharger depuis n'importe quel environnement :
 
 ```bash
 uv pip install huggingface_hub
@@ -86,7 +110,7 @@ export HF_TOKEN=hf_ton_token
 .venv/bin/python -m app.backend.upload_models_hf --repo-id <ton-user>/lol-draft-prediction
 ```
 
-Puis configurer `HF_MODEL_REPO=<ton-user>/lol-draft-prediction` dans `app/backend/.env`.
+Puis configure `HF_MODEL_REPO=<ton-user>/lol-draft-prediction` dans `app/backend/.env` (voir `app/backend/.env.example`).
 
 ---
 

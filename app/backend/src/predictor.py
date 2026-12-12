@@ -293,9 +293,10 @@ def postprocess_output(
     role_probs = torch.softmax(role_logits.squeeze(0), dim=-1).tolist()
     top_roles = int(torch.argmax(role_logits).squeeze().item())
 
-    side_winrate = float(torch.sigmoid(wr_logits).squeeze().item())
-    blue_winrate = side_winrate if next_side == 1 else (1.0 - side_winrate)
+    # wr_head predicts Blue Side winrate directly (1.0 = Blue win, 0.0 = Red win)
+    blue_winrate = float(torch.sigmoid(wr_logits).squeeze().item())
     red_winrate = 1.0 - blue_winrate
+    side_winrate = blue_winrate if next_side == 1 else red_winrate
 
     logger.debug(
         "Postprocess result -> top_champs: %s | top_roles: %s | side_wr: %.4f",

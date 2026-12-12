@@ -189,10 +189,9 @@ class DatasetAnalysis:
                 for side_dict in phase_order:
                     side, val = next(iter(side_dict.items()))
 
-                    target_winrate = float(
-                        (side == "blue" and blue_side_win)
-                        or (side == "red" and not blue_side_win)
-                    )
+                    # Always predict Blue Side winrate (1.0 = Blue win, 0.0 = Red win)
+                    # to avoid oscillating sign flips across alternating turns.
+                    target_winrate = float(blue_side_win)
 
                     record = {
                         "match_id": match_id,
