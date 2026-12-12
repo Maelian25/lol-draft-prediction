@@ -93,6 +93,11 @@ def preprocess_and_save(df: Any, rebuild=True):
                 "t_role": t_role,
                 "t_wr": t_wr,
                 "match_ids": df["match_id"].tolist() if "match_id" in df.columns else None,
+                "is_val": (
+                    torch.tensor(df["is_val"].values, dtype=torch.bool)
+                    if "is_val" in df.columns
+                    else None
+                ),
             },
             save_path,
         )

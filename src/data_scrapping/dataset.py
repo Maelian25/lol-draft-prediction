@@ -1,4 +1,7 @@
-from typing import Any, Dict, List, Optional
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Dict, List, Optional, Set
+from tqdm import tqdm
+
 from src.utils.constants import DATASETS_FOLDER
 from src.utils.data_helper import (
     get_existing_match_ids,
@@ -7,8 +10,6 @@ from src.utils.data_helper import (
     save_json_to_dir,
     shuffle_picks_order_with_weights,
 )
-from tqdm import tqdm
-
 from src.utils.general_helper import convert_unix_timestamp_to_date
 from src.utils.logger_config import get_logger
 
@@ -29,6 +30,8 @@ class Dataset:
         save_after_iteration,
         patches: Optional[List[str]] = None,
         min_duration_minutes: float = 5.0,
+        start_time: Optional[int] = None,
+        match_workers: int = 4,
     ) -> None:
         self.region = region
         self.queue = queue
@@ -38,6 +41,8 @@ class Dataset:
         self.save_after_iteration = save_after_iteration
         self.patches = set(patches) if patches else None
         self.min_duration_minutes = min_duration_minutes
+        self.start_time = start_time
+        self.match_workers = max(1, match_workers)
         self.logger = get_logger("Dataset", "data_scrapping.log")
 
         # API's urls
@@ -95,10 +100,11 @@ class Dataset:
 
         self.logger.info(f"Getting matches for {len(players)} players...")
 
+        time_param = f"&startTime={self.start_time}" if self.start_time else ""
         for player_puuid in tqdm(players, desc="Player count"):
             request_url = (
                 f"https://{self.match_host}{self.matches_url}{player_puuid}"
-                f"/ids?queue=420&count={self.game_count}"
+                f"/ids?queue=420&count={self.game_count}{time_param}"
             )
             data = riot_request(url=request_url)
 
@@ -108,10 +114,7 @@ class Dataset:
                 self.logger.warning(f"No match found for player {player_puuid[:8]}...")
 
         self.logger.info(
-            (
-                f"Total of unique matches found: {len(match_ids)}"
-                ", whithout filtering queue"
-            )
+            f"Total of unique ranked match IDs found: {len(match_ids)}"
         )
         return match_ids
 
@@ -123,129 +126,152 @@ class Dataset:
                 return team.get("teamId")
         return None
 
-    def extract_match_data(self, regionId) -> List[Dict[str, Any]]:
-        """Extract detailed data from every match"""
-        game_data = []
+    def _fetch_and_parse_match(self, game_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch and parse a single match from Riot Match-v5 API."""
+        request_url = f"https://{self.match_host}{self.match_data_url}{game_id}"
+        data = riot_request(url=request_url)
+        if not data:
+            return None
+
+        try:
+            game_info = data.get("info", {})
+            teams = game_info.get("teams", [])
+            participants = game_info.get("participants", [])
+
+            if game_info.get("queueId") != 420:
+                return None
+
+            raw_version = str(game_info.get("gameVersion", ""))
+            version_parts = raw_version.split(".")
+            game_version = (
+                f"{version_parts[0]}.{version_parts[1]}"
+                if len(version_parts) >= 2
+                else raw_version[:5]
+            )
+            if self.patches and game_version not in self.patches:
+                return None
+
+            game_duration_min = round(game_info.get("gameDuration", 0) / 60, 2)
+            if game_duration_min < self.min_duration_minutes:
+                return None
+
+            picks = []
+            bans = []
+            missing_ban = False
+
+            for team in teams:
+                team_id = "blue" if team.get("teamId") == 100 else "red"
+                bans.extend(
+                    [
+                        {
+                            "side": team_id,
+                            "championId": champ["championId"],
+                            "order": order + 1,
+                        }
+                        for order, champ in enumerate(team.get("bans", []))
+                    ]
+                )
+            for b in bans:
+                if b["championId"] == -1:
+                    missing_ban = True
+                    break
+
+            for order, p in enumerate(participants):
+                team_id = "blue" if p.get("teamId") == 100 else "red"
+                position = (
+                    p.get("teamPosition")
+                    if p.get("teamPosition") != "UTILITY"
+                    else "SUPPORT"
+                )
+                champ = p.get("championId")
+
+                picks.append(
+                    {
+                        "side": team_id,
+                        "championId": champ,
+                        "position": position,
+                        "order": (order + 1 if team_id == "blue" else order - 4),
+                    }
+                )
+
+            replace_wrong_ban(picks, bans)
+
+            return {
+                "match_id": game_id,
+                "game_version": game_version,
+                "game_duration": game_duration_min,
+                "game_creation": convert_unix_timestamp_to_date(
+                    game_info.get("gameCreation", 0) / 1000
+                ),
+                "picks": shuffle_picks_order_with_weights(picks),
+                "bans": bans,
+                "blue_side_win": self.get_winner(data) == 100,
+                "missing_ban": missing_ban,
+            }
+        except Exception as e:
+            self.logger.error(f"Error when dealing with match {game_id}: {e}")
+            return None
+
+    def extract_match_data(
+        self, regionId, shared_seen_ids: Optional[Set[str]] = None
+    ) -> List[Dict[str, Any]]:
+        """Extract detailed data from every match concurrently with incremental batch saves."""
+        game_data: List[Dict[str, Any]] = []
+        pending_batch: List[Dict[str, Any]] = []
+
         match_ids = self.get_match_ids()
         existing_ids = get_existing_match_ids(f"{DATASETS_FOLDER}/{regionId}")
+        if shared_seen_ids:
+            existing_ids |= shared_seen_ids
+
         if existing_ids:
             before = len(match_ids)
             match_ids = match_ids - existing_ids
             self.logger.info(
-                f"Skipped {before - len(match_ids)} already-scraped matches on disk."
+                f"Skipped {before - len(match_ids)} already-scraped/seen matches."
             )
+
+        if not match_ids:
+            return []
+
+        if shared_seen_ids is not None:
+            shared_seen_ids.update(match_ids)
+
         game_missing_ban_count = 0
+        self.logger.info(
+            f"Extracting data for {len(match_ids)} matches with {self.match_workers} workers..."
+        )
 
-        self.logger.info(f"Extracting data for {len(match_ids)} matches...")
-        idx = 0
-        for game_id in tqdm(list(match_ids), desc="Game count"):
-            idx += 1
-            request_url = f"https://{self.match_host}{self.match_data_url}{game_id}"
-            data = riot_request(url=request_url)
-
-            if not data:
-                idx -= 1
-                continue
-
-            try:
-                game_info = data.get("info", {})
-                teams = game_info.get("teams", [])
-                participants = game_info.get("participants", [])
-
-                # Ensure that only soloqueues are taken into account
-                if game_info.get("queueId") != 420:
-                    idx -= 1
+        with ThreadPoolExecutor(max_workers=self.match_workers) as executor:
+            futures = [
+                executor.submit(self._fetch_and_parse_match, gid) for gid in match_ids
+            ]
+            for future in tqdm(as_completed(futures), total=len(futures), desc="Game count"):
+                parsed = future.result()
+                if not parsed:
                     continue
-
-                raw_version = str(game_info.get("gameVersion", ""))
-                version_parts = raw_version.split(".")
-                game_version = (
-                    f"{version_parts[0]}.{version_parts[1]}"
-                    if len(version_parts) >= 2
-                    else raw_version[:5]
-                )
-                if self.patches and game_version not in self.patches:
-                    idx -= 1
-                    continue
-
-                game_duration_min = round(game_info.get("gameDuration", 0) / 60, 2)
-                if game_duration_min < self.min_duration_minutes:
-                    idx -= 1
-                    continue
-
-                picks = []
-                bans = []
-                missing_ban = False
-
-                # Extracting bans
-                for team in teams:
-                    team_id = "blue" if team.get("teamId") == 100 else "red"
-                    if team_id:
-                        bans.extend(
-                            [
-                                {
-                                    "side": team_id,
-                                    "championId": champ["championId"],
-                                    "order": order + 1,
-                                }
-                                for order, champ in enumerate(team.get("bans", []))
-                            ]
-                        )
-                for b in bans:
-                    if b["championId"] == -1:
-                        missing_ban = True
-                        continue
-                if missing_ban:
+                if parsed["missing_ban"]:
                     game_missing_ban_count += 1
+                game_data.append(parsed)
+                pending_batch.append(parsed)
 
-                # Extracting picks
-                for order, p in enumerate(participants):
-                    team_id = "blue" if p.get("teamId") == 100 else "red"
-                    position = (
-                        p.get("teamPosition")
-                        if p.get("teamPosition") != "UTILITY"
-                        else "SUPPORT"
-                    )
-                    champ = p.get("championId")
-
-                    picks.append(
-                        {
-                            "side": team_id,
-                            "championId": champ,
-                            "position": position,
-                            "order": (order + 1 if team_id == "blue" else order - 4),
-                        }
-                    )
-
-                replace_wrong_ban(picks, bans)
-
-                game_data.append(
-                    {
-                        "match_id": game_id,
-                        "game_version": game_version,
-                        "game_duration": game_duration_min,
-                        "game_creation": convert_unix_timestamp_to_date(
-                            game_info.get("gameCreation", 0) / 1000
-                        ),
-                        "picks": shuffle_picks_order_with_weights(picks),
-                        "bans": bans,
-                        "blue_side_win": self.get_winner(data) == 100,
-                        "missing_ban": missing_ban,
-                    }
-                )
-
-                if idx % self.save_after_iteration == 0 and idx != 0:
+                if len(pending_batch) >= self.save_after_iteration:
                     save_json_to_dir(
-                        game_data, DATASETS_FOLDER, regionId, idx, elo=self.elo
+                        pending_batch,
+                        DATASETS_FOLDER,
+                        regionId,
+                        len(game_data),
+                        elo=self.elo,
                     )
+                    pending_batch.clear()
 
-            except Exception as e:
-                self.logger.error(f"Error when dealing with match {game_id}: {e}")
-                continue
-
-        if game_data:
+        if pending_batch:
             save_json_to_dir(
-                game_data, DATASETS_FOLDER, regionId, len(game_data), elo=self.elo
+                pending_batch,
+                DATASETS_FOLDER,
+                regionId,
+                len(game_data),
+                elo=self.elo,
             )
 
         self.logger.info(

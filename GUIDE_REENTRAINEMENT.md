@@ -51,17 +51,17 @@ rm -f app/backend/models/*.pth
 
 Le scraper utilise :
 
-- Un **rate limiter par région/hôte** (`EUROPE`, `AMERICA`, `KOREA` tournent en parallèle à pleine vitesse, 18 req/1s et 95 req/120s par hôte).
-- Une **déduplication sur disque** : si le scraping est interrompu, le relancer ignore automatiquement les `match_id` déjà sauvegardés dans `data/datasets/`.
-- Un **filtrage Ranked SoloQ (`queue=420`)**, par patch (`--patches`) et sans remakes (`< 5 min`).
+- Un **rate limiter par région/hôte** (`EUROPE`, `AMERICA`, `KOREA` tournent en parallèle à pleine vitesse, 18 req/1s et 95 req/120s par hôte) avec **4 workers concurrents par région** (`--match-workers`).
+- Une **déduplication sur disque & inter-ELO** : si le scraping est interrompu, le relancer ignore automatiquement les `match_id` déjà sauvegardés dans `data/datasets/`.
+- Un **filtrage Ranked SoloQ (`queue=420`)**, par patch (`--patches`), par date (`--since YYYY-MM-DD`) et sans remakes (`< 5 min`).
 
 ### Option A — Tout en une commande (Scraping + Analyse/Matrices + Entraînement)
 
 Exemple pour scraper et entraîner sur **un seul patch** (`16.24`) ou sur **plusieurs patchs récents** (`16.23 16.24`, recommandé pour avoir 2–3× plus de matchs sans diluer la méta) :
 
 ```bash
-# Multi-patch (recommandé : 2 à 3 patchs consécutifs)
-uv run main.py --patches 16.23 16.24 --game-count 100 --no-plots --rebuild --model both
+# Multi-patch (recommandé : 2 à 3 patchs consécutifs, avec filtre date optionnel)
+uv run main.py --patches 16.23 16.24 --since 2026-11-20 --game-count 100 --no-plots --rebuild --model both
 
 # Ou un seul patch
 uv run main.py --patches 16.24 --game-count 100 --no-plots --rebuild --model both
@@ -70,6 +70,8 @@ uv run main.py --patches 16.24 --game-count 100 --no-plots --rebuild --model bot
 Options utiles de `main.py` :
 
 - `--patches 16.23 16.24` : ne garde que les matchs Ranked SoloQ de ce(s) patch(s). Sans `--patches`, le scraper récupère les matchs récents et l'analyse ne retient automatiquement que le patch le plus fréquent du dataset.
+- `--since 2026-11-20` : ignore les matchs plus anciens que cette date directement au niveau de l'API Riot (`startTime`).
+- `--match-workers 4` : threads concurrents par région pour télécharger les matchs plus vite.
 - `--game-count 100` : nombre de parties récentes récupérées par joueur (100 parties couvrent généralement les 2 à 4 derniers patchs).
 - `--no-scrape` : saute le scraping et recharge les JSON déjà présents dans `data/datasets/`.
 - `--no-analysis` : saute les stats/graphes et construit uniquement `game_states`.

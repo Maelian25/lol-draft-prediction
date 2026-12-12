@@ -18,6 +18,8 @@ def get_regional_data_from_api_threaded(
     no_scrape: bool = False,
     patches: Optional[List[str]] = None,
     game_count: int = 100,
+    start_time: Optional[int] = None,
+    match_workers: int = 4,
 ) -> pd.DataFrame:
     """Return regional data as a DataFrame.
 
@@ -28,6 +30,7 @@ def get_regional_data_from_api_threaded(
     region_logger.info(f"Starting region {region}")
 
     regional_dataframes: List[pd.DataFrame] = []
+    shared_seen_ids = set()
 
     for elo, player_count in ELOS.items():
         region_save_dir = os.path.join(DATASETS_FOLDER, short_name)
@@ -57,9 +60,13 @@ def get_regional_data_from_api_threaded(
                 elo=elo,
                 save_after_iteration=SAVE_AFTER_ITERATION,
                 patches=patches,
+                start_time=start_time,
+                match_workers=match_workers,
             )
 
-            matches = dataset.extract_match_data(short_name)
+            matches = dataset.extract_match_data(
+                short_name, shared_seen_ids=shared_seen_ids
+            )
             df_region = pd.DataFrame(matches)
 
         if df_region is not None and not df_region.empty:
@@ -81,6 +88,8 @@ def scrape_world_data(
     no_scrape: bool = False,
     patches: Optional[List[str]] = None,
     game_count: int = 100,
+    start_time: Optional[int] = None,
+    match_workers: int = 4,
 ) -> pd.DataFrame:
     """Scrape or load datasets for all regions and return a DataFrame.
 
@@ -105,6 +114,8 @@ def scrape_world_data(
                 no_scrape,
                 patches,
                 game_count,
+                start_time,
+                match_workers,
             ): region
             for region, short_name in regions.items()
         }

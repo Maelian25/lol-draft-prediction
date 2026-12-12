@@ -89,6 +89,7 @@ def _build_synthetic_game_states(num_matches: int, num_champs: int, embed_dim: i
     t_ban = torch.zeros(n, dtype=torch.long)
     t_role = torch.zeros(n, dtype=torch.long)
     t_wr = torch.zeros(n, dtype=torch.float32)
+    is_val = torch.zeros(n, dtype=torch.bool)
     match_ids = []
 
     # Exact 20-step order: (phase: 0=ban/1=pick, side: 1=blue/0=red)
@@ -115,6 +116,7 @@ def _build_synthetic_game_states(num_matches: int, num_champs: int, embed_dim: i
         for s, (ph, sd) in enumerate(sequence):
             row = m * rows_per_match + s
             match_ids.append(f"SYNTH_{m}")
+            is_val[row] = m >= int(num_matches * 0.8)
             bp[row] = torch.tensor(cur_bp)
             rp[row] = torch.tensor(cur_rp)
             bb[row] = torch.tensor(cur_bb)
@@ -178,6 +180,7 @@ def _build_synthetic_game_states(num_matches: int, num_champs: int, embed_dim: i
         "t_role": t_role,
         "t_wr": t_wr,
         "match_ids": match_ids,
+        "is_val": is_val,
     }
 
 
