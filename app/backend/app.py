@@ -2,18 +2,25 @@
 FastAPI application for League of Legends draft prediction.
 
 This module provides REST API endpoints for:
+- Health check & model status
 - Listing available prediction models
+- Listing League of Legends champions (metadata & Data Dragon icons)
 - Making draft predictions using loaded models
 
 Models are loaded at startup and cached for efficient prediction requests.
 """
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
-from pydantic import BaseModel
+import os
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 import torch
 
 from app.backend.src import predictor
+from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
 
 # Initialize logger for the application
@@ -21,6 +28,7 @@ logger = get_logger(__name__, "draft_api.log")
 
 # Model instances cache (populated at startup and reused for all predictions)
 model_instances: dict[int, torch.nn.Module] = {}
+model_metadata: dict[int, dict[str, Any]] = {}
 
 
 class DraftInput(BaseModel):
@@ -32,117 +40,152 @@ class DraftInput(BaseModel):
         current_blue_bans: List of champion IDs banned by blue team
         current_red_picks: List of champion IDs picked by red team
         current_red_bans: List of champion IDs banned by red team
-        blue_roles_available: List of available role IDs for blue team
-        red_roles_available: List of available role IDs for red team
+        blue_roles_available: List of 5 flags (1=available, 0=taken) for [TOP, JUNGLE, MID, BOT, SUP]
+        red_roles_available: List of 5 flags (1=available, 0=taken) for [TOP, JUNGLE, MID, BOT, SUP]
         step: Current step in the draft (0-19)
-        next_phase: Next phase happening (0=pick, 1=ban)
-        next_side: Next side taking action (0=blue, 1=red)
+        next_phase: Next phase happening (1=pick, 0=ban)
+        next_side: Next side taking action (1=blue, 0=red)
     """
 
-    model_id: int
-    current_blue_picks: list[str]
-    current_blue_bans: list[str]
-    current_red_picks: list[str]
-    current_red_bans: list[str]
-    blue_roles_available: list[int]
-    red_roles_available: list[int]
-    step: int
-    next_phase: int
-    next_side: int
+    model_id: int = Field(default=2, ge=1)
+    current_blue_picks: list[str] = Field(default_factory=list)
+    current_blue_bans: list[str] = Field(default_factory=list)
+    current_red_picks: list[str] = Field(default_factory=list)
+    current_red_bans: list[str] = Field(default_factory=list)
+    blue_roles_available: list[int] = Field(
+        default_factory=lambda: [1, 1, 1, 1, 1], min_length=5, max_length=5
+    )
+    red_roles_available: list[int] = Field(
+        default_factory=lambda: [1, 1, 1, 1, 1], min_length=5, max_length=5
+    )
+    step: int = Field(default=0, ge=0, le=19)
+    next_phase: int = Field(default=0, ge=0, le=1)
+    next_side: int = Field(default=1, ge=0, le=1)
 
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
-    """Manage the application lifecycle: load models at startup, cleanup at shutdown.
-
-    On startup:
-    - Detects available GPU device (CUDA or CPU)
-    - Loads all pre-trained models from disk
-    - Caches models in memory for fast inference
-
-    On shutdown:
-    - Releases resources and performs cleanup
-    """
-    # Startup: Load models into cache
+    """Manage the application lifecycle: load models and warm champion cache at startup."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
     logger.info(f"Using device: {device}")
 
-    models = predictor.load_models(device=device)
+    models = predictor.load_models(device=device, metadata_out=model_metadata)
     model_instances.update(models)
     logger.info(f"Successfully loaded {len(model_instances)} model(s) into cache")
 
-    yield  # Server runs here
+    try:
+        champions = get_champions_list()
+        logger.info(f"Cached {len(champions)} champions from Data Dragon {DDRAGONVERSION}")
+    except Exception as e:
+        logger.warning(f"Could not pre-warm champion cache at startup: {e}")
 
-    # Shutdown: Cleanup
+    yield
+
     logger.info("Server shutdown initiated. Releasing resources.")
-    torch.cuda.synchronize() if torch.cuda.is_available() else None
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
     logger.info("Resources released. Shutdown complete.")
 
 
-fastapi_app = FastAPI(title="Draft predictor API", lifespan=lifespan)
+fastapi_app = FastAPI(title="Draft predictor API", version="1.1.0", lifespan=lifespan)
+
+default_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+extra_origins = [
+    o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
+]
+
+fastapi_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=default_origins + extra_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@fastapi_app.get("/health")
+def health_check():
+    """Return server health and model loading status."""
+    return {
+        "status": "ok",
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "models": list(model_metadata.values()),
+    }
 
 
 @fastapi_app.get("/models")
 def model_list():
-    """Retrieve the list of available models.
+    """Retrieve the list of available models with their metadata."""
+    logger.debug(f"Models list requested. Available models: {list(model_metadata.values())}")
+    return list(model_metadata.values())
 
-    Returns:
-        list[str]: List of model class names currently loaded in the cache.
-    """
-    model_names = [m.__class__.__name__ for m in model_instances.values()]
-    logger.debug(f"Models list requested. Available models: {model_names}")
-    return model_names
+
+@fastapi_app.get("/champions")
+def champions_list():
+    """Retrieve League of Legends champions metadata and Data Dragon icon URLs."""
+    try:
+        champions = get_champions_list()
+        return {
+            "version": DDRAGONVERSION,
+            "count": len(champions),
+            "champions": champions,
+        }
+    except Exception as e:
+        logger.error(f"Failed to load champions list: {e}", exc_info=True)
+        raise HTTPException(status_code=503, detail="Unable to load champions data")
 
 
 @fastapi_app.post("/predict")
 async def predict_draft(data: DraftInput):
-    """Generate draft predictions based on the current game state.
-
-    This endpoint performs the following steps:
-    1. Retrieves the requested model from cache
-    2. Preprocesses input data into model tensors
-    3. Runs model inference
-    4. Postprocesses output to human-readable format
-
-    Args:
-        data: DraftInput containing current game state information
-
-    Returns:
-        dict: Prediction results containing champion, role, and win rate predictions,
-              or error dict if model not found or prediction fails.
-    """
+    """Generate draft predictions based on the current game state."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # Retrieve the requested model from cache
     model = model_instances.get(data.model_id)
     if model is None:
         logger.warning(
             f"Prediction requested with non-existent model ID: {data.model_id}"
         )
-        return {"error": "Model not found"}
+        raise HTTPException(status_code=404, detail=f"Model {data.model_id} not found")
 
-    logger.debug(
-        f"Processing prediction request with model ID {data.model_id} "
-        f"on device {device}"
-    )
+    meta = model_metadata.get(data.model_id, {})
+    weights_loaded = bool(meta.get("weights_loaded", False))
+
+    used_champ_ids: set[int] = set()
+    for lst in (
+        data.current_blue_picks,
+        data.current_blue_bans,
+        data.current_red_picks,
+        data.current_red_bans,
+    ):
+        for cid in lst:
+            if str(cid).isdigit():
+                used_champ_ids.add(int(cid))
 
     with torch.no_grad():
-        # Preprocess input data into model tensors
         tensors, id2idx = predictor.preprocess_input(data, device=device)
 
         try:
-            # Run model inference
             champ_logits, role_logits, wr_logits = predictor.predict_with_model(
                 model, tensors
             )
             logger.debug("Model inference completed successfully")
         except Exception as e:
             logger.error(f"Model prediction failed: {str(e)}", exc_info=True)
-            return {"error": f"Model prediction failed: {str(e)}"}
+            raise HTTPException(status_code=500, detail=f"Model prediction failed: {e}")
 
-        # Postprocess model outputs to human-readable format
         result = predictor.postprocess_output(
-            champ_logits, role_logits, wr_logits, id2idx
+            champ_logits,
+            role_logits,
+            wr_logits,
+            id2idx,
+            used_champ_ids=used_champ_ids,
+            weights_loaded=weights_loaded,
+            next_side=data.next_side,
         )
         logger.info("Prediction request completed successfully")
         return result
