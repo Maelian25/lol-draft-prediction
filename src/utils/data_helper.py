@@ -2,7 +2,8 @@ from collections import deque
 import json
 import os
 import threading
-from typing import Any, List, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
+from urllib.parse import urlparse
 import requests
 import time
 import logging
@@ -60,7 +61,19 @@ class _SlidingWindowRateLimiter:
             time.sleep(min(max(wait_for, 0.05), 5.0))
 
 
-_rate_limiter = _SlidingWindowRateLimiter()
+_limiters_lock = threading.Lock()
+_rate_limiters: Dict[str, _SlidingWindowRateLimiter] = {}
+
+
+def _get_rate_limiter(url: str) -> _SlidingWindowRateLimiter:
+    """Return a dedicated sliding-window rate limiter per Riot API host/region."""
+    host = urlparse(url).netloc or "default"
+    with _limiters_lock:
+        limiter = _rate_limiters.get(host)
+        if limiter is None:
+            limiter = _SlidingWindowRateLimiter()
+            _rate_limiters[host] = limiter
+        return limiter
 
 
 def _get_session() -> requests.Session:
@@ -103,7 +116,7 @@ def riot_request(url, max_retries=5):
             return None
         headers = {"X-Riot-Token": api_key}
 
-        _rate_limiter.acquire()
+        _get_rate_limiter(url).acquire()
         try:
             resp = session.get(url=url, headers=headers, timeout=15)
         except requests.RequestException as e:
