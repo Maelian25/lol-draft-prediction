@@ -1,0 +1,100 @@
+export type Side = 'blue' | 'red'
+export type Phase = 'ban' | 'pick'
+export type RoleIndex = 0 | 1 | 2 | 3 | 4
+
+export const ROLE_LABELS: Record<RoleIndex, string> = {
+  0: 'TOP',
+  1: 'JUNGLE',
+  2: 'MID',
+  3: 'BOT',
+  4: 'SUP',
+}
+
+export interface Champion {
+  id: number
+  key: string
+  name: string
+  title: string
+  tags: string[]
+  image_url: string
+  loading_url: string
+}
+
+export interface ModelInfo {
+  id: number
+  key: string
+  name: string
+  label: string
+  weights_loaded: boolean
+  weights_source: string
+}
+
+export interface ChampionRecommendation {
+  champion_id: number
+  probability: number
+}
+
+export interface PredictionResponse {
+  top_champions: number[]
+  recommendations: ChampionRecommendation[]
+  top_roles: RoleIndex
+  role_probabilities: number[]
+  winrate: number
+  blue_winrate: number
+  red_winrate: number
+  weights_loaded: boolean
+}
+
+export interface DraftStep {
+  step: number
+  side: Side
+  phase: Phase
+  slotIndex: number // 0..4 within that team's bans or picks
+  label: string
+}
+
+/**
+ * Exact 20-step Tournament Draft order matching src/analysis/dataset_analysis.py:
+ * - Ban Phase 1 (0..5): B1, R1, B2, R2, B3, R3
+ * - Pick Phase 1 (6..11): B1, R1, R2, B2, B3, R3
+ * - Ban Phase 2 (12..15): R4, B4, R5, B5
+ * - Pick Phase 2 (16..19): R4, B4, B5, R5
+ */
+export const DRAFT_SEQUENCE: DraftStep[] = [
+  { step: 0, side: 'blue', phase: 'ban', slotIndex: 0, label: 'B Ban 1' },
+  { step: 1, side: 'red', phase: 'ban', slotIndex: 0, label: 'R Ban 1' },
+  { step: 2, side: 'blue', phase: 'ban', slotIndex: 1, label: 'B Ban 2' },
+  { step: 3, side: 'red', phase: 'ban', slotIndex: 1, label: 'R Ban 2' },
+  { step: 4, side: 'blue', phase: 'ban', slotIndex: 2, label: 'B Ban 3' },
+  { step: 5, side: 'red', phase: 'ban', slotIndex: 2, label: 'R Ban 3' },
+
+  { step: 6, side: 'blue', phase: 'pick', slotIndex: 0, label: 'B1' },
+  { step: 7, side: 'red', phase: 'pick', slotIndex: 0, label: 'R1' },
+  { step: 8, side: 'red', phase: 'pick', slotIndex: 1, label: 'R2' },
+  { step: 9, side: 'blue', phase: 'pick', slotIndex: 1, label: 'B2' },
+  { step: 10, side: 'blue', phase: 'pick', slotIndex: 2, label: 'B3' },
+  { step: 11, side: 'red', phase: 'pick', slotIndex: 2, label: 'R3' },
+
+  { step: 12, side: 'red', phase: 'ban', slotIndex: 3, label: 'R Ban 4' },
+  { step: 13, side: 'blue', phase: 'ban', slotIndex: 3, label: 'B Ban 4' },
+  { step: 14, side: 'red', phase: 'ban', slotIndex: 4, label: 'R Ban 5' },
+  { step: 15, side: 'blue', phase: 'ban', slotIndex: 4, label: 'B Ban 5' },
+
+  { step: 16, side: 'red', phase: 'pick', slotIndex: 3, label: 'R4' },
+  { step: 17, side: 'blue', phase: 'pick', slotIndex: 3, label: 'B4' },
+  { step: 18, side: 'blue', phase: 'pick', slotIndex: 4, label: 'B5' },
+  { step: 19, side: 'red', phase: 'pick', slotIndex: 4, label: 'R5' },
+]
+
+export interface PickSlot {
+  champion: Champion | null
+  role: RoleIndex | null
+}
+
+export interface DraftState {
+  step: number // 0..20 (20 = draft complete)
+  blueBans: (Champion | null)[]
+  redBans: (Champion | null)[]
+  bluePicks: PickSlot[]
+  redPicks: PickSlot[]
+}
