@@ -1,9 +1,9 @@
-from typing import Dict, Any, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 import os
 import re
 import torch
 
-from app.backend.src.utils import download_models_from_s3
+from app.backend.src.utils import download_model_from_hub
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.utils import expand_mask
@@ -13,11 +13,16 @@ from src.utils.logger_config import get_logger
 # Initialize module logger
 logger = get_logger(__name__, "predictor.log")
 
+TRAINING_CHECKPOINT_DIRS = {
+    "mlp": ("data/MLP_checkpoints", "mlp"),
+    "transformer": ("data/TRANSFORMER_checkpoints", "transformer"),
+}
 
-def get_best_checkpoint(folder: str, prefix: str) -> str | None:
-    """
-    Get the best checkpoint file from the specified folder, local development version.
-    """
+
+def get_best_checkpoint(folder: str, prefix: str) -> Optional[str]:
+    """Get the best checkpoint file from the specified folder, local development version."""
+    if not os.path.isdir(folder):
+        return None
     try:
         files = [
             f for f in os.listdir(folder) if f.startswith(prefix) and f.endswith(".pth")
@@ -42,26 +47,60 @@ def get_best_checkpoint(folder: str, prefix: str) -> str | None:
 def get_checkpoint(
     model_type: str = "transformer",
     folder: str = "./app/backend/models",
-) -> str:
-    """Get the checkpoint file path for the specified model type.
-    If not found locally, download from S3."""
-    if os.path.exists(os.path.join(folder, f"{model_type}_model.pth")):
-        return os.path.join(folder, f"{model_type}_model.pth")
-    else:
-        download_models_from_s3([model_type], folder)
-        return os.path.join(folder, f"{model_type}_model.pth")
+) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve checkpoint path for ``model_type``.
+
+    Checks:
+    1. Local backend models directory (``{folder}/{model_type}_model.pth``)
+    2. Local training checkpoints (``data/*_checkpoints``)
+    3. Free remote hub (Hugging Face Hub / direct URL via ``MODEL_BASE_URL``)
+
+    Returns ``(checkpoint_path, source_label)`` or ``(None, None)``.
+    """
+    local_model_path = os.path.join(folder, f"{model_type}_model.pth")
+    if os.path.exists(local_model_path):
+        return local_model_path, "local"
+
+    if model_type in TRAINING_CHECKPOINT_DIRS:
+        ckpt_dir, prefix = TRAINING_CHECKPOINT_DIRS[model_type]
+        best_local = get_best_checkpoint(ckpt_dir, prefix)
+        if best_local and os.path.exists(best_local):
+            return best_local, "local_training_checkpoint"
+
+    downloaded = download_model_from_hub(model_type, folder)
+    if downloaded and os.path.exists(downloaded):
+        return downloaded, "remote_hub"
+
+    return None, None
 
 
-def load_models(device: str = "cpu") -> Dict[int, torch.nn.Module]:
-    """Load pre-trained models from disk and return a dictionary of models.
+def _load_state_dict(model: torch.nn.Module, ckpt_path: str, device: str) -> bool:
+    """Load model weights from checkpoint path, supporting both wrapped and raw dicts."""
+    try:
+        ck = torch.load(ckpt_path, map_location=device, weights_only=False)
+        state_dict = ck["model_state_dict"] if isinstance(ck, dict) and "model_state_dict" in ck else ck
+        model.load_state_dict(state_dict)
+        return True
+    except Exception as err:
+        logger.error("Failed to load weights from %s: %s", ckpt_path, err, exc_info=True)
+        return False
 
-    Keys are model IDs: 1=MLP, 2=Transformer."""
+
+def load_models(
+    device: str = "cpu",
+    metadata_out: Optional[Dict[int, Dict[str, Any]]] = None,
+) -> Dict[int, torch.nn.Module]:
+    """Load pre-trained models from disk (or free hub) and return a dict of models.
+
+    Keys are model IDs: 1=MLP, 2=Transformer.
+    If no weights are found, falls back to initialized weights so the API remains usable.
+    """
     models: Dict[int, torch.nn.Module] = {}
 
     logger.info("Loading models on device: %s", device)
 
-    # MLP
-    mlp_ckpt = get_checkpoint("mlp", "./app/backend/models")
+    # 1: MLP
+    mlp_ckpt, mlp_source = get_checkpoint("mlp", "./app/backend/models")
     model_mlp = DraftMLPModel(
         num_champions=171,
         num_roles=5,
@@ -71,23 +110,30 @@ def load_models(device: str = "cpu") -> Dict[int, torch.nn.Module]:
         num_res_blocks=4,
         dropout=0.4,
     )
+    mlp_loaded = False
     if mlp_ckpt:
-        ck = torch.load(mlp_ckpt, map_location=device)
-        if "model_state_dict" in ck:
-            model_mlp.load_state_dict(ck["model_state_dict"])
-        logger.info("MLP checkpoint loaded from %s", mlp_ckpt)
-    else:
-        logger.info(
-            "No MLP checkpoint found in %s; using init weights",
-            "data/MLP_checkpoints",
-        )
+        mlp_loaded = _load_state_dict(model_mlp, mlp_ckpt, device)
+        if mlp_loaded:
+            logger.info("MLP checkpoint loaded from %s (%s)", mlp_ckpt, mlp_source)
+    if not mlp_loaded:
+        logger.warning("No MLP weights loaded; using initialized fallback weights.")
+
     model_mlp.to(device)
     model_mlp.eval()
     models[1] = model_mlp
+    if metadata_out is not None:
+        metadata_out[1] = {
+            "id": 1,
+            "key": "mlp",
+            "name": "DraftMLPModel",
+            "label": "MLP (Residual)",
+            "weights_loaded": mlp_loaded,
+            "weights_source": mlp_source if mlp_loaded else "untrained_fallback",
+        }
     logger.info("MLP model ready and registered under id 1")
 
-    # Transformer
-    tr_ckpt = get_checkpoint("transformer", "./app/backend/models")
+    # 2: Transformer
+    tr_ckpt, tr_source = get_checkpoint("transformer", "./app/backend/models")
     model_tr = DraftTransformer(
         num_champions=171,
         num_roles=5,
@@ -97,19 +143,26 @@ def load_models(device: str = "cpu") -> Dict[int, torch.nn.Module]:
         num_layers=5,
         dropout=0.2,
     )
+    tr_loaded = False
     if tr_ckpt:
-        ck = torch.load(tr_ckpt, map_location=device)
-        if "model_state_dict" in ck:
-            model_tr.load_state_dict(ck["model_state_dict"])
-        logger.info("Transformer checkpoint loaded from %s", tr_ckpt)
-    else:
-        logger.info(
-            "No Transformer checkpoint found in %s; using init weights",
-            "data/TRANSFORMER_checkpoints",
-        )
+        tr_loaded = _load_state_dict(model_tr, tr_ckpt, device)
+        if tr_loaded:
+            logger.info("Transformer checkpoint loaded from %s (%s)", tr_ckpt, tr_source)
+    if not tr_loaded:
+        logger.warning("No Transformer weights loaded; using initialized fallback weights.")
+
     model_tr.to(device)
     model_tr.eval()
     models[2] = model_tr
+    if metadata_out is not None:
+        metadata_out[2] = {
+            "id": 2,
+            "key": "transformer",
+            "name": "DraftTransformer",
+            "label": "Draft Transformer",
+            "weights_loaded": tr_loaded,
+            "weights_source": tr_source if tr_loaded else "untrained_fallback",
+        }
     logger.info("Transformer model ready and registered under id 2")
 
     return models
@@ -120,24 +173,29 @@ def preprocess_input(
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, int]]:
     """Convert incoming JSON-like data (champion IDs) into model tensors.
 
-    Returns a tuple (tensors_dict, id2idx_map)
+    Automatically pads or truncates pick/ban lists to length 5.
+    Returns a tuple (tensors_dict, id2idx_map).
     """
     id2idx = champ_id_to_idx_map()
-    pad_idx = id2idx.get("PAD", num_champions)
+    pad_idx = int(id2idx.get("PAD", num_champions))
 
-    def _to_idx_list(lst):
+    def _to_idx_list(lst: Iterable[Any]) -> list[int]:
         res = []
         for cid in lst:
+            if len(res) >= 5:
+                break
             idx = id2idx.get(str(cid))
             if idx is None:
                 idx = pad_idx
-                logger.debug(
-                    "Unknown champion id %s encountered during preprocessing; "
-                    "using PAD index %s",
-                    cid,
-                    pad_idx,
-                )
+                if str(cid) != "PAD":
+                    logger.debug(
+                        "Unknown champion id %s encountered during preprocessing; using PAD index %s",
+                        cid,
+                        pad_idx,
+                    )
             res.append(int(idx))
+        while len(res) < 5:
+            res.append(pad_idx)
         return res
 
     bp_idx = _to_idx_list(data.current_blue_picks)
@@ -147,7 +205,7 @@ def preprocess_input(
 
     batch_size = 1
 
-    tensors = {}
+    tensors: Dict[str, torch.Tensor] = {}
     tensors["bp"] = torch.tensor([bp_idx], dtype=torch.long, device=device)
     tensors["bb"] = torch.tensor([bb_idx], dtype=torch.long, device=device)
     tensors["rp"] = torch.tensor([rp_idx], dtype=torch.long, device=device)
@@ -159,11 +217,7 @@ def preprocess_input(
     )
     used = set()
     for lst in (bp_idx, bb_idx, rp_idx, rb_idx):
-        for v in lst:
-            try:
-                vi = int(v)
-            except Exception:
-                continue
+        for vi in lst:
             if 0 <= vi < num_champions:
                 used.add(vi)
     for ui in used:
@@ -172,12 +226,12 @@ def preprocess_input(
     champ_availability = expand_mask(champ_availability)
     tensors["champ_availability"] = champ_availability
 
-    # Role masks: accept provided lists (should be length=num_roles)
+    # Role masks: accept provided lists (length=5)
     tensors["blue_roles_available"] = torch.tensor(
-        [data.blue_roles_available], dtype=torch.long, device=device
+        [list(data.blue_roles_available)[:5]], dtype=torch.long, device=device
     )
     tensors["red_roles_available"] = torch.tensor(
-        [data.red_roles_available], dtype=torch.long, device=device
+        [list(data.red_roles_available)[:5]], dtype=torch.long, device=device
     )
 
     # X placeholder (unused for learnable embedding mode)
@@ -199,35 +253,63 @@ def postprocess_output(
     role_logits: torch.Tensor,
     wr_logits: torch.Tensor,
     id2idx: Dict[str, int],
+    used_champ_ids: Optional[set[int]] = None,
+    weights_loaded: bool = False,
+    next_side: int = 1,
 ) -> Dict[str, Any]:
-    """Convert model output tensors into human-readable format."""
-    # top champion indices
-    topk_champs = 10
-    vals = torch.topk(champ_logits, topk_champs).indices.squeeze().tolist()
-    if isinstance(vals, int):
-        vals = [vals]
-
-    # inverse mapping
+    """Convert model output tensors into human-readable format with probabilities."""
     idx2id = {v: int(k) for k, v in id2idx.items() if k != "PAD"}
+    pad_idx = id2idx.get("PAD")
+    used_ids = used_champ_ids or set()
 
-    top_champs = [idx2id.get(int(i)) for i in vals]
+    logits_1d = champ_logits.squeeze(0).clone()
+    if pad_idx is not None and 0 <= pad_idx < logits_1d.size(0):
+        logits_1d[pad_idx] = float("-inf")
+    for idx, cid in idx2id.items():
+        if cid in used_ids and 0 <= idx < logits_1d.size(0):
+            logits_1d[idx] = float("-inf")
 
-    # roles
-    top_roles = torch.argmax(role_logits).squeeze().item()
+    probs = torch.softmax(logits_1d, dim=-1)
+    k = min(10, probs.size(0))
+    top_vals, top_indices = torch.topk(probs, k)
 
-    # winrate
-    winrate = torch.sigmoid(wr_logits).squeeze().tolist()
+    recommendations = []
+    top_champs = []
+    for prob_val, idx_val in zip(top_vals.tolist(), top_indices.tolist()):
+        champ_id = idx2id.get(int(idx_val))
+        if champ_id is None:
+            continue
+        top_champs.append(champ_id)
+        recommendations.append(
+            {
+                "champion_id": champ_id,
+                "probability": round(float(prob_val), 4),
+            }
+        )
+
+    role_probs = torch.softmax(role_logits.squeeze(0), dim=-1).tolist()
+    top_roles = int(torch.argmax(role_logits).squeeze().item())
+
+    side_winrate = float(torch.sigmoid(wr_logits).squeeze().item())
+    blue_winrate = side_winrate if next_side == 1 else (1.0 - side_winrate)
+    red_winrate = 1.0 - blue_winrate
+
     logger.debug(
-        "Postprocess result -> top_champs: %s | top_roles: %s | winrate: %s",
+        "Postprocess result -> top_champs: %s | top_roles: %s | side_wr: %.4f",
         top_champs,
         top_roles,
-        winrate,
+        side_winrate,
     )
 
     return {
         "top_champions": top_champs,
+        "recommendations": recommendations,
         "top_roles": top_roles,
-        "winrate": winrate,
+        "role_probabilities": [round(float(p), 4) for p in role_probs],
+        "winrate": round(side_winrate, 4),
+        "blue_winrate": round(blue_winrate, 4),
+        "red_winrate": round(red_winrate, 4),
+        "weights_loaded": weights_loaded,
     }
 
 
