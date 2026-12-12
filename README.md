@@ -5,6 +5,7 @@ A machine learning project to predict optimal champion picks during the draft ph
 ![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Status](https://img.shields.io/badge/status-in%20development-yellow.svg)
+
 # League of Legends Draft Prediction
 
 League of Legends Draft Prediction — a Python project for collecting,
@@ -57,7 +58,7 @@ python -m venv .venv
 ```
 
 2. Install dependencies:
-Make sure to modify requirements.txt according to the gpu you are using
+   Make sure to modify requirements.txt according to the gpu you are using
 
 ```powershell
 pip install -r requirements.txt
@@ -102,7 +103,7 @@ Notes:
 
 - If `--no-scrape` is used and no cached data exists for the requested
   regions, the pipeline will fail with `RuntimeError: No data was
-  successfully loaded or scraped.` — either provide cached files in
+successfully loaded or scraped.` — either provide cached files in
   `data/datasets/` or run without `--no-scrape` to allow scraping.
 - Dataset and checkpoint folders are controlled by constants in
   `src/utils/constants.py` (`DATASETS_FOLDER`, `MLP_CHECKPOINTS`,
@@ -157,3 +158,13 @@ specifications (two ban phases and two pick phases). See
   easier to follow.
 - Consider adding `--only-analysis` or `--only-scrape` flags if you
   want to run one stage at a time.
+
+## Run backend and frontend
+
+```powershell
+
+.venv/bin/uvicorn app.backend.app:fastapi_app --reload --port 800
+
+cd app/frontend && npm run dev
+
+```
