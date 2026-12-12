@@ -73,3 +73,8 @@ data/MLP_checkpoints
 data/TRANSFORMER_checkpoints
 
 graphify-out
+
+node_modules
+app/frontend/dist
+app/backend/models/*.pth
+data/representation/ddragon_champions_cache.json
