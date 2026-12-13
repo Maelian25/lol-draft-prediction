@@ -1,4 +1,9 @@
-import type { Champion, ModelInfo, PredictionResponse } from '../types/draft'
+import type {
+  Champion,
+  ChampionsMetaResponse,
+  ModelInfo,
+  PredictionResponse,
+} from '../types/draft'
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api'
 
@@ -49,6 +54,12 @@ export function getModels(): Promise<ModelInfo[]> {
 
 export function getChampions(locale: 'fr_FR' | 'en_US' = 'en_US'): Promise<ChampionsResponse> {
   return fetchJson<ChampionsResponse>(`/champions?locale=${locale}`)
+}
+
+export function getChampionsMeta(region = 'ALL'): Promise<ChampionsMetaResponse> {
+  return fetchJson<ChampionsMetaResponse>(
+    `/champions/meta?region=${encodeURIComponent(region)}`
+  )
 }
 
 export function predictDraft(payload: PredictPayload): Promise<PredictionResponse> {

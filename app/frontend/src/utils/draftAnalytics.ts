@@ -64,6 +64,98 @@ export function isRangedChampion(champ: Champion): boolean {
   return champ.tags.includes('Marksman') || champ.tags.includes('Mage')
 }
 
+export interface ScaledChampionStats {
+  hp: number
+  hpPerLevel: number
+  mp: number
+  mpPerLevel: number
+  armor: number
+  armorPerLevel: number
+  spellblock: number
+  spellblockPerLevel: number
+  hpregen: number
+  hpregenPerLevel: number
+  attackdamage: number
+  attackspeed: number
+  attackspeedPerLevel: number
+  movespeed: number
+  attackrange: number
+  ehpPhysical: number
+  ehpMagical: number
+}
+
+/**
+ * Official League of Legends curved level growth multiplier:
+ * factor(L) = (L - 1) * (0.7025 + 0.0175 * (L - 1))
+ */
+export function riotLevelGrowthFactor(level: number): number {
+  const lv = Math.min(18, Math.max(1, level))
+  if (lv <= 1) return 0
+  return (lv - 1) * (0.7025 + 0.0175 * (lv - 1))
+}
+
+export function computeScaledStats(
+  champ: Champion,
+  level: number
+): ScaledChampionStats {
+  const s = champ.stats
+  const g = riotLevelGrowthFactor(level)
+
+  const baseHp = s?.hp ?? 0
+  const hpPl = s?.hpperlevel ?? 0
+  const hp = baseHp + hpPl * g
+
+  const baseMp = s?.mp ?? 0
+  const mpPl = s?.mpperlevel ?? 0
+  const mp = baseMp + mpPl * g
+
+  const baseArm = s?.armor ?? 0
+  const armPl = s?.armorperlevel ?? 0
+  const armor = baseArm + armPl * g
+
+  const baseMr = s?.spellblock ?? 0
+  const mrPl = s?.spellblockperlevel ?? 0
+  const spellblock = baseMr + mrPl * g
+
+  const baseHpr = s?.hpregen ?? 0
+  const hprPl = s?.hpregenperlevel ?? 0
+  const hpregen = baseHpr + hprPl * g
+
+  const baseAd = s?.attackdamage ?? 0
+  const adPl = s?.attackdamageperlevel ?? 0
+  const attackdamage = baseAd + adPl * g
+
+  const baseAs = s?.attackspeed ?? 0.625
+  const asPl = s?.attackspeedperlevel ?? 0
+  const attackspeed = baseAs * (1 + (asPl / 100) * g)
+
+  const movespeed = s?.movespeed ?? 0
+  const attackrange = s?.attackrange ?? 0
+
+  const ehpPhysical = hp * (1 + armor / 100)
+  const ehpMagical = hp * (1 + spellblock / 100)
+
+  return {
+    hp,
+    hpPerLevel: hpPl,
+    mp,
+    mpPerLevel: mpPl,
+    armor,
+    armorPerLevel: armPl,
+    spellblock,
+    spellblockPerLevel: mrPl,
+    hpregen,
+    hpregenPerLevel: hprPl,
+    attackdamage,
+    attackspeed,
+    attackspeedPerLevel: asPl,
+    movespeed,
+    attackrange,
+    ehpPhysical,
+    ehpMagical,
+  }
+}
+
 export interface TeamTacticalProfile {
   pickCount: number
   physicalPct: number
