@@ -50,6 +50,7 @@ export function TeamPanel({
   }
 
   const profile = useMemo(() => analyzeTeamProfile(picks, t), [picks, t])
+  const hasPicks = profile.pickCount > 0
 
   return (
     <aside className={`team-panel ${side} ${isTeamTurn ? 'is-turn' : ''}`}>
@@ -71,7 +72,7 @@ export function TeamPanel({
                 className={`cov-dot ${count === 1 ? 'filled' : count > 1 ? 'dup' : ''}`}
                 title={`${ROLE_LABELS[r]} ${stateLabel}`}
               >
-                <RoleIcon role={r} size={11} />
+                <RoleIcon role={r} size={10} />
               </span>
             )
           })}
@@ -126,9 +127,7 @@ export function TeamPanel({
       <div className="picks-section">
         <div className="section-label">
           <span>{t.picks}</span>
-          <span className="section-count">
-            {picks.filter((p) => p.champion !== null).length}/5
-          </span>
+          <span className="section-count">{profile.pickCount}/5</span>
         </div>
         <div className="picks-list">
           {picks.map((slot, idx) => {
@@ -236,44 +235,55 @@ export function TeamPanel({
         </div>
       </div>
 
-      {/* Live Team Damage Mix & Tactical Alerts */}
-      {profile.pickCount > 0 && (
-        <div className="team-telemetry-foot">
-          <div className="dmg-mix-head">
-            <span className="dmg-ad-txt">
-              {t.adShort} {profile.physicalPct}%
-            </span>
-            <span className="dmg-meta-mid">
-              <Shield size={10} /> {profile.frontlineCount} {t.frontlineShort} ·{' '}
-              {profile.rangedCount} {t.rangedShort}
-            </span>
-            <span className="dmg-ap-txt">
-              {profile.magicPct}% {t.apShort}
-            </span>
-          </div>
-          <div className="dmg-mix-track">
-            <div
-              className="dmg-mix-ad"
-              style={{ width: `${profile.physicalPct}%` }}
-            />
-            <div className="dmg-mix-ap" style={{ width: `${profile.magicPct}%` }} />
-          </div>
-          {profile.alerts.length > 0 && (
-            <div className="team-alerts-row">
-              {profile.alerts.slice(0, 2).map((al) => (
-                <span key={al.id} className={`tactical-chip ${al.tone}`}>
-                  {al.tone === 'warn' ? (
-                    <AlertTriangle size={10} />
-                  ) : (
-                    <CheckCircle2 size={10} />
-                  )}
-                  <span>{al.label}</span>
-                </span>
-              ))}
-            </div>
+      {/* Always-symmetric Team Damage Mix & Tactical Alerts Footer */}
+      <div className={`team-telemetry-foot ${hasPicks ? '' : 'is-empty'}`}>
+        <div className="dmg-mix-head">
+          <span className="dmg-ad-txt">
+            {t.adShort} {hasPicks ? `${profile.physicalPct}%` : '—'}
+          </span>
+          <span className="dmg-meta-mid">
+            <Shield size={10} /> {profile.frontlineCount} {t.frontlineShort} ·{' '}
+            {profile.rangedCount} {t.rangedShort}
+          </span>
+          <span className="dmg-ap-txt">
+            {hasPicks ? `${profile.magicPct}%` : '—'} {t.apShort}
+          </span>
+        </div>
+        <div className="dmg-mix-track">
+          {hasPicks && (
+            <>
+              <div
+                className="dmg-mix-ad"
+                style={{ width: `${profile.physicalPct}%` }}
+              />
+              <div
+                className="dmg-mix-ap"
+                style={{ width: `${profile.magicPct}%` }}
+              />
+            </>
           )}
         </div>
-      )}
+        <div className="team-alerts-row">
+          {profile.alerts.length > 0 ? (
+            profile.alerts.slice(0, 2).map((al) => (
+              <span key={al.id} className={`tactical-chip ${al.tone}`}>
+                {al.tone === 'warn' ? (
+                  <AlertTriangle size={10} />
+                ) : (
+                  <CheckCircle2 size={10} />
+                )}
+                <span>{al.label}</span>
+              </span>
+            ))
+          ) : (
+            <span className="tactical-chip placeholder">
+              <span>
+                {t.picks} {profile.pickCount}/5
+              </span>
+            </span>
+          )}
+        </div>
+      </div>
     </aside>
   )
 }
