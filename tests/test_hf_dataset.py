@@ -155,3 +155,40 @@ def test_cli_analyze_and_train_with_hf_and_local_parquet(tmp_path: Path):
             patches=None,
         )
         m_train.assert_called_once()
+
+
+def test_upload_dataset_reuses_existing_parquet_unless_rebuild(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(
+        hf_dataset, "DEFAULT_PROCESSED_DIR", str(tmp_path / "processed")
+    )
+    existing = tmp_path / "processed" / "matches_16.24.parquet"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"PAR1_EXISTING")
+
+    mock_api_instance = MagicMock()
+    mock_hf_api_cls = MagicMock(return_value=mock_api_instance)
+
+    with (
+        patch.object(
+            hf_dataset, "_import_hf_hub", return_value=(mock_hf_api_cls, MagicMock())
+        ),
+        patch.object(hf_dataset, "export_dataset_parquet") as mock_export,
+    ):
+        res = hf_dataset.upload_dataset_hf(
+            repo_id="user/lol-dataset",
+            patches=["16.24"],
+            token="hf_test",
+        )
+        assert res == existing
+        mock_export.assert_not_called()
+        assert mock_api_instance.upload_file.call_count == 2
+
+        hf_dataset.upload_dataset_hf(
+            repo_id="user/lol-dataset",
+            patches=["16.24"],
+            token="hf_test",
+            rebuild=True,
+        )
+        mock_export.assert_called_once()

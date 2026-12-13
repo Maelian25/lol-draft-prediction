@@ -43,8 +43,12 @@ upload-dataset --local-only --patches 16.23 16.24
 | `--repo-id USER/REPO` | HF Datasets repo id (optional when `HF_DATASET_REPO` is set in `.env`). |
 | `--patches P1 [P2 ...]` | Filter matches by patch and name output `matches_<patches>.parquet`. |
 | `--file NAME.parquet` | Override the target filename in the HF repo. |
+| `--dataset-file PATH` | Upload an existing `.parquet` file directly without re-exporting. |
+| `--rebuild` | Force re-exporting from JSONs even if the `.parquet` already exists in `data/processed/`. |
 | `--public` | Make the HF dataset repo public (default: private). |
 | `--local-only` | Write the consolidated `.parquet` locally without uploading. |
+
+*(By default, if the matching `.parquet` already exists in `data/processed/`, `upload-dataset` uploads it directly without rebuilding it.)*
 
 ---
 
