@@ -1,0 +1,42 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lol-draft-backend
+    restart: unless-stopped
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    environment:
+      PORT: "8000"
+      HF_MODEL_REPO: "${HF_MODEL_REPO:-}"
+      HF_MODEL_REVISION: "${HF_MODEL_REVISION:-main}"
+      HF_TOKEN: "${HF_TOKEN:-}"
+      MODEL_BASE_URL: "${MODEL_BASE_URL:-}"
+      DDRAGON_VERSION: "${DDRAGON_VERSION:-}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+    volumes:
+      # Persist downloaded/local model weights across container restarts
+      - ./app/backend/models:/app/app/backend/models
+      # Optional: mount precomputed synergy/counter matrices if present
+      - ./data/matrices:/app/data/matrices:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./app/frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: lol-draft-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-80}:80"

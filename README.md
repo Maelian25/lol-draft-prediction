@@ -100,3 +100,4 @@ For detailed guides and options, see the [`documentation/`](documentation/README
 - [Scraping & Automatic Resume](documentation/SCRAPING_AND_RESUME.md)
 - [Parquet Datasets & Hugging Face Hub](documentation/HUGGINGFACE_DATASETS.md)
 - [New Patch Retraining & Web App Guide](documentation/RETRAINING_GUIDE.md)
+- [Docker & Server Deployment](documentation/DEPLOYMENT_DOCKER.md)

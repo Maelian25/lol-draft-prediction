@@ -1,17 +1,43 @@
-# Exclude virtual environment directories
-.venv/
+# Git & editor metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
 
-# Exclude non necessary runtime files
-data/
-logs/
-runs/
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local env files (never bake into image)
+.env
+.env.*
+!.env.example
+!**/.env.example
 secrets/
 
-# Exclude .env.local files
-app/backend/.env.local
+# Heavy data, checkpoints, logs & dev artifacts
+data/datasets/
+data/processed/
+data/MLP_checkpoints/
+data/TRANSFORMER_checkpoints/
+app/backend/models/*.pth
+logs/
+runs/
+graphify-out/
+.superpowers/
 
-# Exclude Dockerfile
-Dockerfile
+# Frontend build artifacts & node_modules
+app/frontend/node_modules/
+app/frontend/dist/
 
-# Exlude models directory to check if it gets rebuilt
-app/backend/models/
+# Tests & docs (not needed in runtime image)
+tests/
+app/backend/tests/
+docs/
+documentation/
