@@ -28,11 +28,55 @@ export interface ChampionInfo {
 
 export interface ChampionStats {
   hp: number
+  hpperlevel?: number
+  mp?: number
+  mpperlevel?: number
   armor: number
+  armorperlevel?: number
   spellblock: number
+  spellblockperlevel?: number
+  hpregen?: number
+  hpregenperlevel?: number
+  mpregen?: number
+  mpregenperlevel?: number
   movespeed: number
   attackrange: number
   attackdamage: number
+  attackdamageperlevel?: number
+  attackspeed?: number
+  attackspeedperlevel?: number
+}
+
+export interface ChampionPairStat {
+  champion_id: number
+  winrate: number
+  games: number
+}
+
+export interface ChampionMetaEntry {
+  games: number
+  wins: number
+  bans: number
+  winrate: number
+  pickrate: number
+  banrate: number
+  presence: number
+  blue_games: number
+  blue_winrate: number | null
+  red_games: number
+  red_winrate: number | null
+  role_distribution: number[]
+  primary_role: RoleIndex | null
+  tier: 'S+' | 'S' | 'A' | 'B' | 'C'
+  synergies: ChampionPairStat[]
+  counters: ChampionPairStat[]
+}
+
+export interface ChampionsMetaResponse {
+  region: string
+  available_regions: string[]
+  total_matches: number
+  champions: Record<string, ChampionMetaEntry>
 }
 
 export interface Champion {
