@@ -1,0 +1,95 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "scrap",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/scrap",
+            "problemMatcher": []
+        },
+        {
+            "label": "scrap (fresh)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/scrap",
+            "args": [
+                "--fresh"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "analyze",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/analyze",
+            "problemMatcher": []
+        },
+        {
+            "label": "train (transformer)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/train",
+            "problemMatcher": []
+        },
+        {
+            "label": "train (both + rebuild)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/train",
+            "args": [
+                "--model",
+                "both",
+                "--rebuild"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "pipeline",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/pipeline",
+            "problemMatcher": []
+        },
+        {
+            "label": "dev (backend + frontend)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/dev",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "backend",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/backend",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "frontend",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/frontend",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "test",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/test",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "lint",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/lint",
+            "problemMatcher": []
+        },
+        {
+            "label": "clean",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/clean",
+            "problemMatcher": []
+        },
+        {
+            "label": "upload-hf",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/upload-hf",
+            "problemMatcher": []
+        }
+    ]
+}
