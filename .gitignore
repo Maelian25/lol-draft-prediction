@@ -92,3 +92,5 @@ logs/
 *.log.*
 /runs
 graphify-out/
+.superpowers
+docs
