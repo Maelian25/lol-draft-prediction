@@ -1,6 +1,10 @@
+from functools import lru_cache
+import itertools
+import math
 from typing import Any, Dict, Iterable, Optional, Tuple
 import os
 import re
+import pandas as pd
 import torch
 
 from app.backend.src.utils import download_model_from_hub
@@ -169,6 +173,60 @@ def load_models(
     return models
 
 
+@lru_cache(maxsize=1)
+def _load_draft_matrices() -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
+    """Load synergy and counter matrices from data/matrices if available."""
+    syn_path = "./data/matrices/synergy_matrix.parquet"
+    cnt_path = "./data/matrices/counter_matrix.parquet"
+    syn_df = pd.read_parquet(syn_path) if os.path.exists(syn_path) else None
+    cnt_df = pd.read_parquet(cnt_path) if os.path.exists(cnt_path) else None
+    return syn_df, cnt_df
+
+
+def compute_draft_scores(
+    blue_picks: Iterable[Any], red_picks: Iterable[Any]
+) -> Dict[str, Optional[float]]:
+    """Compute team synergy and counter scores when parquet matrices are present."""
+    syn_df, cnt_df = _load_draft_matrices()
+    bp_ids = [str(c) for c in blue_picks if str(c).isdigit()]
+    rp_ids = [str(c) for c in red_picks if str(c).isdigit()]
+
+    def _team_syn(ids: list[str]) -> Optional[float]:
+        if syn_df is None:
+            return None
+        if len(ids) < 2:
+            return 0.0
+        total = 0.0
+        count = 0
+        for c1, c2 in itertools.combinations(ids, 2):
+            if c1 in syn_df.index and c2 in syn_df.columns:
+                total += float(syn_df.loc[c1, c2])
+                count += 1
+        return round(total / count, 4) if count else 0.0
+
+    def _counter() -> Optional[float]:
+        if cnt_df is None:
+            return None
+        if not bp_ids or not rp_ids:
+            return 0.0
+        total = 0.0
+        count = 0
+        for b in bp_ids:
+            for r in rp_ids:
+                b_key = int(b) if int(b) in cnt_df.columns else b
+                r_key = int(r) if int(r) in cnt_df.index else r
+                if b_key in cnt_df.columns and r_key in cnt_df.index:
+                    total += float(cnt_df.loc[r_key, b_key])
+                    count += 1
+        return round(total / count, 4) if count else 0.0
+
+    return {
+        "blue_synergy": _team_syn(bp_ids),
+        "red_synergy": _team_syn(rp_ids),
+        "counter_score": _counter(),
+    }
+
+
 def preprocess_input(
     data: Any, device: str, num_champions: Optional[int] = None
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, int]]:
@@ -237,8 +295,14 @@ def preprocess_input(
         [list(data.red_roles_available)[:5]], dtype=torch.long, device=device
     )
 
-    # X placeholder (unused for learnable embedding mode)
-    tensors["X"] = torch.zeros((batch_size, 10), dtype=torch.float32, device=device)
+    # X placeholder: populate last 4 slots [blue_syn, red_syn, counter, side]
+    x_tensor = torch.zeros((batch_size, 10), dtype=torch.float32, device=device)
+    scores = compute_draft_scores(data.current_blue_picks, data.current_red_picks)
+    x_tensor[0, -4] = float(scores["blue_synergy"] or 0.0)
+    x_tensor[0, -3] = float(scores["red_synergy"] or 0.0)
+    x_tensor[0, -2] = float(scores["counter_score"] or 0.0)
+    x_tensor[0, -1] = float(data.next_side)
+    tensors["X"] = x_tensor
 
     tensors["step"] = torch.tensor([data.step], dtype=torch.long, device=device)
     tensors["next_side"] = torch.tensor(
@@ -259,6 +323,7 @@ def postprocess_output(
     used_champ_ids: Optional[set[int]] = None,
     weights_loaded: bool = False,
     next_side: int = 1,
+    draft_scores: Optional[Dict[str, Optional[float]]] = None,
 ) -> Dict[str, Any]:
     """Convert model output tensors into human-readable format with probabilities."""
     idx2id = {v: int(k) for k, v in id2idx.items() if k != "PAD"}
@@ -314,6 +379,11 @@ def postprocess_output(
         "blue_winrate": round(blue_winrate, 4),
         "red_winrate": round(red_winrate, 4),
         "weights_loaded": weights_loaded,
+        "draft_scores": draft_scores or {
+            "blue_synergy": None,
+            "red_synergy": None,
+            "counter_score": None,
+        },
     }
 
 

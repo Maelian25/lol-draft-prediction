@@ -25,7 +25,18 @@ def test_health_models_champions_and_predict():
         assert champs_data["count"] >= 170
         assert len(champs_data["champions"]) == champs_data["count"]
         first_champ = champs_data["champions"][0]
-        assert {"id", "key", "name", "tags", "image_url"}.issubset(first_champ.keys())
+        assert {
+            "id",
+            "key",
+            "name",
+            "tags",
+            "info",
+            "stats",
+            "image_url",
+            "loading_url",
+            "splash_url",
+        }.issubset(first_champ.keys())
+        assert {"attack", "defense", "magic", "difficulty"}.issubset(first_champ["info"].keys())
 
         # Predict with partial draft (auto-padded to 5)
         payload = {
