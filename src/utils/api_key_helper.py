@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import threading
 import time
 from typing import Optional
 import requests
@@ -46,12 +47,19 @@ def load_key_from_file(env_path: str = ".env") -> Optional[str]:
 
 
 # --- Load key dynamically ---
-def get_api_key(env_path=".env", retry_if_invalid=True):
+def get_api_key(
+    env_path=".env",
+    retry_if_invalid=True,
+    stop_event: Optional[threading.Event] = None,
+):
     """
     Load Riot API key dynamically from .env.
     If invalid, waits for a new one if retry_if_invalid=True.
     """
     global _CACHED_API_KEY, _CACHE_VALID
+
+    if stop_event is not None and stop_event.is_set():
+        return None
 
     key_in_file = load_key_from_file(env_path)
 
@@ -73,20 +81,27 @@ def get_api_key(env_path=".env", retry_if_invalid=True):
             logger.warning("Current Riot API key invalid or expired.")
 
     if retry_if_invalid:
-        wait_for_new_key(env_path)
-        return _CACHED_API_KEY
+        return wait_for_new_key(env_path, stop_event=stop_event)
     else:
         return None
 
 
-def wait_for_new_key(env_path=".env", check_interval=_WAIT_CHECK_INTERVAL):
+def wait_for_new_key(
+    env_path=".env",
+    check_interval=_WAIT_CHECK_INTERVAL,
+    stop_event: Optional[threading.Event] = None,
+) -> Optional[str]:
     """
     Blocks until a valid key appears in the .env file and passes a live test.
+    Returns the valid key, or None if interrupted via stop_event.
     """
     global _CACHED_API_KEY, _CACHE_VALID
     logger.info("Waiting for a valid Riot API key...")
 
     while True:
+        if stop_event is not None and stop_event.is_set():
+            return None
+
         api_key = load_key_from_file(env_path)
 
         if api_key and api_key.startswith("RGAPI-"):
@@ -95,8 +110,12 @@ def wait_for_new_key(env_path=".env", check_interval=_WAIT_CHECK_INTERVAL):
                 _CACHED_API_KEY = api_key
                 _CACHE_VALID = True
                 logger.info("New Riot API key is valid. Resuming scraping...")
-                time.sleep(5)
-                return
+                if stop_event is not None:
+                    if stop_event.wait(timeout=5):
+                        return None
+                else:
+                    time.sleep(5)
+                return _CACHED_API_KEY
             else:
                 logger.warning("New key invalid (401 or 403). Waiting for another...")
         else:
@@ -104,7 +123,11 @@ def wait_for_new_key(env_path=".env", check_interval=_WAIT_CHECK_INTERVAL):
                 "No valid RIOT_API_KEY found in %s (must start with 'RGAPI-').",
                 _resolve_env_path(env_path),
             )
-        time.sleep(check_interval)
+        if stop_event is not None:
+            if stop_event.wait(timeout=check_interval):
+                return None
+        else:
+            time.sleep(check_interval)
 
 
 def test_api_key(api_key: str) -> bool:

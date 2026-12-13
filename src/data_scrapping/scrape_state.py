@@ -99,9 +99,7 @@ class ScrapeState:
                 "params_fingerprint": self.params_fingerprint,
                 "filtered_match_ids": sorted(self.filtered_match_ids),
                 "completed_elos": sorted(self.completed_elos),
-                "discovered_ids": {
-                    k: list(v) for k, v in self.discovered_ids.items()
-                },
+                "discovered_ids": {k: list(v) for k, v in self.discovered_ids.items()},
             }
             tmp_path = f"{self.state_path}.tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
