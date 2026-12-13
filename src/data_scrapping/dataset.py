@@ -319,7 +319,7 @@ class Dataset:
 
         if shared_seen_ids is not None:
             shared_seen_ids.update(match_ids)
-        return sorted(match_ids)
+        return sorted(match_ids, reverse=True)
 
     def extract_match_data(
         self, regionId, shared_seen_ids: Optional[Set[str]] = None
@@ -365,6 +365,13 @@ class Dataset:
                     if not parsed:
                         filtered_out += 1
                         newly_filtered_ids.append(gid)
+                        if len(newly_filtered_ids) >= self.save_after_iteration:
+                            self._flush_pending(
+                                pending_batch,
+                                regionId,
+                                len(game_data),
+                                newly_filtered_ids,
+                            )
                     else:
                         if parsed["missing_ban"]:
                             game_missing_ban_count += 1
