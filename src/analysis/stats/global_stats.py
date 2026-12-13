@@ -63,9 +63,7 @@ class GlobalAnalysis(BaseAnalysis):
             ax.grid(alpha=0.3)
 
             plt.tight_layout()
-            plt.show(block=False)
-            plt.pause(2)
-            plt.close()
+            self.save_plot("game_duration.png")
 
         return {
             "count": int(stats["count"]),
@@ -96,8 +94,6 @@ class GlobalAnalysis(BaseAnalysis):
             plt.ylabel("Game number")
             plt.xticks(rotation=45)
             plt.tight_layout()
-            plt.show(block=False)
-            plt.pause(2)
-            plt.close()
+            self.save_plot("patch_distribution.png")
 
         return stats["top"]

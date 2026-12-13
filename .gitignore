@@ -82,6 +82,7 @@ data/TRANSFORMER_checkpoints/
 Datasets/
 datasets/
 data/processed/
+data/plots/
 data/representation/*.pt
 data/representation/ddragon_champions_cache.json
 !example_match.json

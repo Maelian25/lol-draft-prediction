@@ -71,9 +71,7 @@ class ChampionAnalysis(BaseAnalysis):
             plt.ylabel("Win rate")
             plt.xticks(rotation=45)
             plt.tight_layout()
-            plt.show(block=False)
-            plt.pause(2)
-            plt.close()
+            self.save_plot("top15_win_rates.png")
 
         return df_champ_rates["win_rate"]
 
@@ -113,6 +111,25 @@ class ChampionAnalysis(BaseAnalysis):
                 f"{"pick" if pick else "ban"} rate "
                 f"with {champ_rates[lowest_rate_id]*100:.3f}%"
             )
+
+            kind_label = "Pick" if pick else "Ban"
+            top15 = sorted(champ_rates.items(), key=lambda x: x[1], reverse=True)[:15]
+            names = [self.champ_id_name_map.get(cid, str(cid)) for cid, _ in top15]
+            values = [rate * 100 for _, rate in top15]
+
+            fig, ax = plt.subplots(figsize=(10, 6))
+            ax.barh(
+                names[::-1],
+                values[::-1],
+                color="skyblue",
+                edgecolor="black",
+                alpha=0.8,
+            )
+            ax.set_title(f"Top 15 {kind_label} Rates (%)")
+            ax.set_xlabel(f"{kind_label} Rate (%)")
+            ax.grid(axis="x", alpha=0.3)
+            plt.tight_layout()
+            self.save_plot(f"top15_{'pick' if pick else 'ban'}_rates.png")
 
         return champ_rates
 
@@ -156,9 +173,8 @@ class ChampionAnalysis(BaseAnalysis):
             plt.ylabel("Number of game")
             plt.xticks(rotation=45)
             plt.tight_layout()
-            plt.show(block=False)
-            plt.pause(2)
-            plt.close()
+            safe_name = champ_name.lower().replace(" ", "_")
+            self.save_plot(f"role_distribution_{safe_name}.png")
 
         df_champ_role.rename(index=ROLE_MAP).sort_index()
 
