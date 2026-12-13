@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from src.data_scrapping.scrape_state import ScrapeState, make_params_fingerprint
-from src.utils.data_helper import save_json_to_dir
+from src.utils.data_helper import load_scrapped_data, save_json_to_dir
 from src.utils.constants import SAVE_AFTER_ITERATION
 
 
@@ -69,3 +69,42 @@ def test_save_json_to_dir_no_same_second_collision(tmp_path: Path):
     assert p1 != p2
     assert json.loads(Path(p1).read_text()) == [{"match_id": "M1"}]
     assert json.loads(Path(p2).read_text()) == [{"match_id": "M2"}]
+
+
+def test_load_scrapped_data_concatenates_batches_dedupes_and_ignores_corrupt(
+    tmp_path: Path,
+):
+    eu_dir = tmp_path / "EU"
+    eu_dir.mkdir(parents=True)
+    (eu_dir / "EU_challenger_picks_bans_20261213_000001.json").write_text(
+        json.dumps(
+            [
+                {"match_id": "EUW1_1", "game_version": "16.24"},
+                {"match_id": "EUW1_2", "game_version": "16.24"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (eu_dir / "EU_challenger_picks_bans_20261213_000002.json").write_text(
+        "{not valid json", encoding="utf-8"
+    )
+    (eu_dir / "EU_challenger_picks_bans_20261213_000003.json").write_text(
+        json.dumps(
+            [
+                {"match_id": "EUW1_2", "game_version": "16.24"},
+                {"match_id": "EUW1_3", "game_version": "16.24"},
+                {"game_version": "16.24"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (eu_dir / "EU_grandmaster_picks_bans_20261213_000001.json").write_text(
+        json.dumps([{"match_id": "EUW1_GM", "game_version": "16.24"}]),
+        encoding="utf-8",
+    )
+
+    df, ok = load_scrapped_data(str(eu_dir), "EU", "challenger")
+    assert ok is True
+    assert len(df) == 4
+    ids = [m for m in df["match_id"].tolist() if isinstance(m, str)]
+    assert ids == ["EUW1_1", "EUW1_2", "EUW1_3"]

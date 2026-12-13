@@ -7,7 +7,6 @@ from urllib.parse import urlparse
 import uuid
 import requests
 import time
-import logging
 from datetime import datetime
 import random
 import pandas as pd
@@ -39,27 +38,44 @@ class _SlidingWindowRateLimiter:
         self._short_calls: deque[float] = deque()
         self._long_calls: deque[float] = deque()
 
-    def acquire(self) -> None:
+    def acquire(self, stop_event: Optional[threading.Event] = None) -> bool:
         while True:
+            if stop_event is not None and stop_event.is_set():
+                return False
+
             wait_for = 0.0
             with self._lock:
                 now = time.monotonic()
-                while self._short_calls and now - self._short_calls[0] >= SHORT_WINDOW_SEC:
+                while (
+                    self._short_calls and now - self._short_calls[0] >= SHORT_WINDOW_SEC
+                ):
                     self._short_calls.popleft()
                 while self._long_calls and now - self._long_calls[0] >= LONG_WINDOW_SEC:
                     self._long_calls.popleft()
 
-                if len(self._short_calls) < SHORT_LIMIT and len(self._long_calls) < LONG_LIMIT:
+                if (
+                    len(self._short_calls) < SHORT_LIMIT
+                    and len(self._long_calls) < LONG_LIMIT
+                ):
                     self._short_calls.append(now)
                     self._long_calls.append(now)
-                    return
+                    return True
 
                 if len(self._short_calls) >= SHORT_LIMIT:
-                    wait_for = max(wait_for, SHORT_WINDOW_SEC - (now - self._short_calls[0]))
+                    wait_for = max(
+                        wait_for, SHORT_WINDOW_SEC - (now - self._short_calls[0])
+                    )
                 if len(self._long_calls) >= LONG_LIMIT:
-                    wait_for = max(wait_for, LONG_WINDOW_SEC - (now - self._long_calls[0]))
+                    wait_for = max(
+                        wait_for, LONG_WINDOW_SEC - (now - self._long_calls[0])
+                    )
 
-            time.sleep(min(max(wait_for, 0.05), 5.0))
+            sleep_sec = min(max(wait_for, 0.05), 5.0)
+            if stop_event is not None:
+                if stop_event.wait(timeout=sleep_sec):
+                    return False
+            else:
+                time.sleep(sleep_sec)
 
 
 _limiters_lock = threading.Lock()
@@ -107,48 +123,76 @@ def get_existing_match_ids(save_dir: str) -> Set[str]:
     return known
 
 
-def riot_request(url, max_retries=5):
-    """Make a Riot API request with thread-safe rate limiting, session pooling, and key reload."""
+def _sleep_or_stop(seconds: float, stop_event: Optional[threading.Event]) -> bool:
+    """Sleep for ``seconds``, returning True immediately if ``stop_event`` is set."""
+    if stop_event is not None:
+        return stop_event.wait(timeout=seconds)
+    time.sleep(seconds)
+    return False
+
+
+def _is_stopped(stop_event: Optional[threading.Event]) -> bool:
+    return stop_event is not None and stop_event.is_set()
+
+
+def _handle_non_ok_response(
+    resp: requests.Response,
+    attempt: int,
+    stop_event: Optional[threading.Event],
+) -> bool:
+    """Handle non-200 HTTP responses. Return True to retry, False to stop."""
+    if resp.status_code == 404:
+        return False
+
+    if resp.status_code == 429:
+        delay = float(resp.headers.get("Retry-After", 5)) + random.uniform(0.2, 0.8)
+        logger.warning(f"Rate limited (429). Sleeping for {delay:.1f}s...")
+        return not _sleep_or_stop(delay, stop_event)
+
+    if resp.status_code in (401, 403):
+        logger.error("API key expired or invalid. Waiting for update...")
+        invalidate_api_key_cache()
+        new_key = wait_for_new_key(stop_event=stop_event)
+        return not (new_key is None and _is_stopped(stop_event))
+
+    logger.error(f"Error {resp.status_code} : {resp.text[:200]}")
+    return not _sleep_or_stop(min(2 * (attempt + 1), 10), stop_event)
+
+
+def riot_request(
+    url,
+    max_retries=5,
+    stop_event: Optional[threading.Event] = None,
+):
+    """Make a Riot API request with rate limiting, session pooling, and key reload."""
     session = _get_session()
     for attempt in range(max_retries):
-        api_key = get_api_key()
-        if not api_key:
-            logger.error("No key available.")
+        if _is_stopped(stop_event):
             return None
-        headers = {"X-Riot-Token": api_key}
 
-        _get_rate_limiter(url).acquire()
+        api_key = get_api_key(stop_event=stop_event)
+        if not api_key:
+            if not _is_stopped(stop_event):
+                logger.error("No key available.")
+            return None
+
+        if not _get_rate_limiter(url).acquire(stop_event=stop_event):
+            return None
         try:
-            resp = session.get(url=url, headers=headers, timeout=15)
+            resp = session.get(url=url, headers={"X-Riot-Token": api_key}, timeout=15)
         except requests.RequestException as e:
+            if _is_stopped(stop_event):
+                return None
             logger.error(f"Network error: {e}. Retrying in 3s...")
-            time.sleep(3)
+            if _sleep_or_stop(3, stop_event):
+                return None
             continue
 
-        # Success
         if resp.status_code == 200:
             return resp.json()
 
-        # Not found (no need to retry)
-        if resp.status_code == 404:
+        if not _handle_non_ok_response(resp, attempt, stop_event):
             return None
-
-        # Rate limit reached
-        if resp.status_code == 429:
-            delay = float(resp.headers.get("Retry-After", 5)) + random.uniform(0.2, 0.8)
-            logger.warning(f"Rate limited (429). Sleeping for {delay:.1f}s...")
-            time.sleep(delay)
-            continue
-
-        # Invalid or expired key
-        if resp.status_code in (401, 403):
-            logger.error("API key expired or invalid. Waiting for update...")
-            invalidate_api_key_cache()
-            wait_for_new_key()
-            continue
-
-        logger.error(f"Error {resp.status_code} : {resp.text[:200]}")
-        time.sleep(min(2 * (attempt + 1), 10))
 
     logger.critical("Max retries reached. Giving up.")
     return None
@@ -158,6 +202,7 @@ def save_json_to_dir(
     data: Any, dir: str, region: str, idx: int, elo: str
 ) -> Optional[str]:
     """Save a json scrapped into a directory proper to elo and region"""
+    tmp_filename: Optional[str] = None
     try:
         region_dir = os.path.join(dir, region)
         os.makedirs(region_dir, exist_ok=True)
@@ -171,15 +216,27 @@ def save_json_to_dir(
 
         with open(tmp_filename, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp_filename, filename)
         logger.info(f"Saved {len(data)} matches to {filename} (total={idx})")
         return filename
     except IOError as e:
         logger.error(f"Failed to write in file : {e}")
+        if tmp_filename and os.path.exists(tmp_filename):
+            try:
+                os.remove(tmp_filename)
+            except OSError:
+                pass
         return None
 
     except Exception as e:
         logger.error(f"Unexpected error when saving : {e}")
+        if tmp_filename and os.path.exists(tmp_filename):
+            try:
+                os.remove(tmp_filename)
+            except OSError:
+                pass
         return None
 
 
@@ -250,51 +307,58 @@ def shuffle_picks_order_with_weights(picks, weights=[0.5, 0.7, 0.6, 0.2, 0.2]):
 
 
 def load_scrapped_data(save_path, regionId, elo) -> Tuple[pd.DataFrame, bool]:
-    """Allow loading data from files instead of scrapping it again"""
+    """Load and concatenate all valid batch JSON files for ``(regionId, elo)``."""
     if not os.path.exists(save_path):
         logger.warning("The directory doesn't exist")
         return pd.DataFrame(), False
 
-    data_files = [
+    data_files = sorted(
         f
         for f in os.listdir(save_path)
         if f.endswith(".json") and f.startswith(f"{regionId}_{elo}")
-    ]
+    )
     if not data_files:
         logger.warning("No file found in the directory")
         return pd.DataFrame(), False
 
-    return_file = ""
-    max_matches_in_a_file = 0
-    matches_number = 0
+    all_matches: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    loaded_files = 0
 
     for f in data_files:
         full_path = os.path.join(save_path, f)
         try:
-            with open(full_path, "r") as file:
-                data_dict = json.load(file)
-                matches_number = len(data_dict)
+            with open(full_path, "r", encoding="utf-8") as file:
+                records = json.load(file)
         except Exception as e:
             logger.error(f"Error while trying to read file {f} : {e}")
+            continue
 
-        if matches_number > max_matches_in_a_file:
-            max_matches_in_a_file = matches_number
-            return_file = f
-        elif matches_number == max_matches_in_a_file:
-            if os.path.getmtime(full_path) > os.path.getmtime(
-                os.path.join(save_path, return_file)
-            ):
-                return_file = f
+        if not isinstance(records, list):
+            logger.warning(f"Skipping {f}: expected a JSON list of matches.")
+            continue
 
-    if not return_file:
+        loaded_files += 1
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            mid = rec.get("match_id")
+            if mid is not None:
+                mid_str = str(mid)
+                if mid_str in seen_ids:
+                    continue
+                seen_ids.add(mid_str)
+            all_matches.append(rec)
+
+    if not all_matches:
         logger.info("Did not find a proper file")
         return pd.DataFrame(), False
 
-    logger.info(f"Found a proper file! Loading file {return_file}")
-
-    with open(os.path.join(save_path, return_file)) as file:
-        json_string = json.load(file)
-        return pd.json_normalize(json_string), True
+    logger.info(
+        f"Loaded {len(all_matches)} unique matches across {loaded_files} file(s) "
+        f"for {regionId}_{elo}"
+    )
+    return pd.DataFrame(all_matches), True
 
 
 def replace_wrong_position(dataset: pd.DataFrame):

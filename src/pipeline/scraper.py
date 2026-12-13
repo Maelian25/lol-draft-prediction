@@ -41,6 +41,8 @@ def get_regional_data_from_api_threaded(
         make_params_fingerprint(patches, start_time, game_count),
         fresh=fresh,
     )
+    if fresh and not no_scrape:
+        scrape_state.save()
 
     regional_dataframes: List[pd.DataFrame] = []
     shared_seen_ids = set()
@@ -67,7 +69,8 @@ def get_regional_data_from_api_threaded(
                 continue
         elif not fresh and scrape_state.is_elo_completed(elo):
             region_logger.info(
-                f"ELO {region}-{elo} already completed in scrape state; loading cached data."
+                f"ELO {region}-{elo} already completed in scrape state; "
+                "loading cached data."
             )
             df_region, data_scrapped = load_scrapped_data(
                 region_save_dir, short_name, elo
@@ -96,7 +99,17 @@ def get_regional_data_from_api_threaded(
             matches = dataset.extract_match_data(
                 short_name, shared_seen_ids=shared_seen_ids
             )
-            df_region = pd.DataFrame(matches)
+            if stop_event is None or not stop_event.is_set():
+                df_loaded, loaded_ok = load_scrapped_data(
+                    region_save_dir, short_name, elo
+                )
+                df_region = (
+                    df_loaded
+                    if loaded_ok and not df_loaded.empty
+                    else pd.DataFrame(matches)
+                )
+            else:
+                df_region = pd.DataFrame(matches)
 
         if df_region is not None and not df_region.empty:
             regional_dataframes.append(df_region)
@@ -167,12 +180,17 @@ def scrape_world_data(
                 logger.exception(f"Region {region} failed during scraping/loading")
 
     if not df_world_list:
+        if stop_event is not None and stop_event.is_set():
+            logger.warning("Scraping interrupted before any data was collected.")
+            return pd.DataFrame()
         raise RuntimeError("No data was successfully loaded or scraped.")
 
     df_world = pd.concat(df_world_list, ignore_index=True)
     if "game_version" in df_world.columns:
         patch_counts = df_world["game_version"].value_counts().head(5).to_dict()
-        logger.info(f"World dataset ready: {len(df_world)} rows | top patches={patch_counts}")
+        logger.info(
+            f"World dataset ready: {len(df_world)} rows | top patches={patch_counts}"
+        )
     else:
         logger.info(f"World dataset ready: {len(df_world)} rows")
     return df_world

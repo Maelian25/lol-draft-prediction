@@ -43,7 +43,10 @@ def parse_args():
         "--patches",
         nargs="+",
         default=None,
-        help="Patch(es) to scrape and analyze (e.g. --patches 16.24 or 16.23 16.24). Defaults to latest patch in data.",
+        help=(
+            "Patch(es) to scrape and analyze (e.g. --patches 16.24 or 16.23 16.24). "
+            "Defaults to latest patch in data."
+        ),
     )
     parser.add_argument(
         "--game-count",
@@ -82,10 +85,11 @@ def main():
     stop_event = threading.Event()
 
     def _handle_signal(signum, _frame):
-        logger.warning(
-            f"Received signal {signum}; flushing pending batches and stopping gracefully..."
-        )
         stop_event.set()
+        logger.warning(
+            f"Received signal {signum}; flushing pending batches "
+            "and stopping gracefully..."
+        )
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
@@ -118,10 +122,14 @@ def main():
             stop_event=stop_event,
             fresh=args.fresh_scrape,
         )
-        logger.info(f"Stage 1 finished in {perf_counter() - t0:.1f}s ({len(df_world)} matches)")
+        logger.info(
+            f"Stage 1 finished in {perf_counter() - t0:.1f}s ({len(df_world)} matches)"
+        )
 
         if stop_event.is_set():
-            logger.info("Scraping interrupted gracefully; skipping analysis and training.")
+            logger.info(
+                "Scraping interrupted gracefully; skipping analysis and training."
+            )
             return
 
         log_section(logger, "Stage 2: Analysis & Matrices")
@@ -133,7 +141,10 @@ def main():
             plot=not args.no_plots,
             rebuild=args.rebuild,
         )
-        logger.info(f"Stage 2 finished in {perf_counter() - t1:.1f}s ({len(matches_states)} draft states)")
+        logger.info(
+            f"Stage 2 finished in {perf_counter() - t1:.1f}s "
+            f"({len(matches_states)} draft states)"
+        )
 
         if not args.no_train:
             log_section(logger, f"Stage 3: Training ({args.model})")
@@ -142,7 +153,9 @@ def main():
                 run_training(matches_states, rebuild=args.rebuild, model_choice="mlp")
                 run_training(matches_states, rebuild=False, model_choice="transformer")
             else:
-                run_training(matches_states, rebuild=args.rebuild, model_choice=args.model)
+                run_training(
+                    matches_states, rebuild=args.rebuild, model_choice=args.model
+                )
             logger.info(f"Stage 3 finished in {perf_counter() - t2:.1f}s")
         else:
             logger.info("Training skipped (--no-train)")

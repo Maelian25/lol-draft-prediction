@@ -1,6 +1,6 @@
 from pathlib import Path
+import subprocess
 from unittest.mock import MagicMock, patch
-import pytest
 from src.lol_draft_prediction import cli
 
 
@@ -52,3 +52,35 @@ def test_dev_terminates_both_subprocesses_on_interrupt(monkeypatch):
     cli.dev_cmd([])
     proc1.terminate.assert_called_once()
     proc2.terminate.assert_called_once()
+
+
+def test_dev_escalates_to_kill_on_timeout_during_cleanup(monkeypatch):
+    proc1 = MagicMock()
+    proc2 = MagicMock()
+    proc1.poll.return_value = None
+    proc2.poll.return_value = None
+    proc1.wait.side_effect = [
+        KeyboardInterrupt(),
+        subprocess.TimeoutExpired(cmd="backend", timeout=5),
+        None,
+    ]
+    proc2.wait.side_effect = [
+        subprocess.TimeoutExpired(cmd="frontend", timeout=5),
+        None,
+    ]
+
+    popen_kwargs = []
+    procs = iter([proc1, proc2])
+
+    def fake_popen(*args, **kwargs):
+        popen_kwargs.append(kwargs)
+        return next(procs)
+
+    monkeypatch.setattr(cli.subprocess, "Popen", fake_popen)
+
+    cli.dev_cmd([])
+    assert all(kw.get("start_new_session") is True for kw in popen_kwargs)
+    proc1.terminate.assert_called_once()
+    proc1.kill.assert_called_once()
+    proc2.terminate.assert_called_once()
+    proc2.kill.assert_called_once()

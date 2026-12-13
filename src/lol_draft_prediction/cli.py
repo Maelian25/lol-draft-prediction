@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -149,6 +150,8 @@ def scrap_cmd(argv: Optional[List[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
     from src.pipeline.scraper import scrape_world_data
 
     stop_event = threading.Event()
@@ -201,6 +204,8 @@ def analyze_cmd(argv: Optional[List[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
 
@@ -255,6 +260,8 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
@@ -367,6 +374,8 @@ def pipeline_cmd(argv: Optional[List[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
@@ -469,20 +478,32 @@ def frontend_cmd(argv: Optional[List[str]] = None) -> None:
     _run_subprocess(cmd, cwd=PROJECT_ROOT / "app" / "frontend")
 
 
+def _signal_process(proc: subprocess.Popen[bytes], sig: int) -> None:
+    pid = getattr(proc, "pid", None)
+    if isinstance(pid, int) and pid > 0 and hasattr(os, "killpg"):
+        try:
+            os.killpg(os.getpgid(pid), sig)
+            return
+        except (ProcessLookupError, PermissionError, OSError, TypeError):
+            pass
+    if sig == signal.SIGKILL:
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 def _terminate_process(proc: Optional[subprocess.Popen[bytes]]) -> None:
     if proc is None or proc.poll() is not None:
         return
-    proc.terminate()
+    _signal_process(proc, signal.SIGTERM)
     try:
         proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        _signal_process(proc, signal.SIGKILL)
         try:
             proc.wait(timeout=2)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             pass
-    except KeyboardInterrupt:
-        pass
 
 
 def dev_cmd(argv: Optional[List[str]] = None) -> None:
@@ -538,9 +559,11 @@ def dev_cmd(argv: Optional[List[str]] = None) -> None:
         signal.signal(signal.SIGTERM, _handle_sigterm)
 
     try:
-        backend_proc = subprocess.Popen(backend_args, cwd=PROJECT_ROOT)
+        backend_proc = subprocess.Popen(
+            backend_args, cwd=PROJECT_ROOT, start_new_session=True
+        )
         frontend_proc = subprocess.Popen(
-            frontend_args, cwd=PROJECT_ROOT / "app" / "frontend"
+            frontend_args, cwd=PROJECT_ROOT / "app" / "frontend", start_new_session=True
         )
 
         while True:

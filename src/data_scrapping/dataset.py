@@ -95,7 +95,7 @@ class Dataset:
 
         request_url = f"https://{self.host}{self.player_list_url}{self.queue}"
         self.logger.info(f"Getting the {self.elo} player list...")
-        data = riot_request(url=request_url)
+        data = riot_request(url=request_url, stop_event=self.stop_event)
         if not data:
             self.logger.error("Failed to get the challenger player list")
             return []
@@ -117,7 +117,8 @@ class Dataset:
             cached_ids = self.scrape_state.get_discovered_ids(self.elo)
             if cached_ids is not None:
                 self.logger.info(
-                    f"Using {len(cached_ids)} cached match IDs for {self.region}/{self.elo}"
+                    f"Using {len(cached_ids)} cached match IDs for "
+                    f"{self.region}/{self.elo}"
                 )
                 return cached_ids
 
@@ -133,7 +134,8 @@ class Dataset:
         for player_puuid in tqdm(players, desc="Player count"):
             if self._should_stop():
                 self.logger.info(
-                    f"[{self.region}/{self.elo}] Stop requested during match ID discovery."
+                    f"[{self.region}/{self.elo}] Stop requested during "
+                    "match ID discovery."
                 )
                 break
 
@@ -141,7 +143,7 @@ class Dataset:
                 f"https://{self.match_host}{self.matches_url}{player_puuid}"
                 f"/ids?queue=420&count={self.game_count}{time_param}"
             )
-            data = riot_request(url=request_url)
+            data = riot_request(url=request_url, stop_event=self.stop_event)
 
             if data and isinstance(data, list):
                 match_ids.update(data)
@@ -152,9 +154,7 @@ class Dataset:
             self.scrape_state.set_discovered_ids(self.elo, match_ids)
             self.scrape_state.save()
 
-        self.logger.info(
-            f"Total of unique ranked match IDs found: {len(match_ids)}"
-        )
+        self.logger.info(f"Total of unique ranked match IDs found: {len(match_ids)}")
         return match_ids
 
     def get_winner(self, match_data):
@@ -165,12 +165,12 @@ class Dataset:
                 return team.get("teamId")
         return None
 
-    def _fetch_and_parse_match(self, game_id: str) -> Optional[Dict[str, Any]]:
+    def _fetch_and_parse_match(self, game_id: str) -> Any:
         """Fetch and parse a single match from Riot Match-v5 API."""
         request_url = f"https://{self.match_host}{self.match_data_url}{game_id}"
-        data = riot_request(url=request_url)
+        data = riot_request(url=request_url, stop_event=self.stop_event)
         if not data:
-            return None
+            return _SKIPPED_ON_STOP if self._should_stop() else None
 
         try:
             game_info = data.get("info", {})
@@ -251,14 +251,53 @@ class Dataset:
             self.logger.error(f"Error when dealing with match {game_id}: {e}")
             return None
 
-    def extract_match_data(
-        self, regionId, shared_seen_ids: Optional[Set[str]] = None
-    ) -> List[Dict[str, Any]]:
-        """Extract detailed data from every match concurrently with incremental batch saves."""
-        game_data: List[Dict[str, Any]] = []
-        pending_batch: List[Dict[str, Any]] = []
+    def _flush_pending(
+        self,
+        pending_batch: List[Dict[str, Any]],
+        regionId: str,
+        total_saved: int,
+        newly_filtered_ids: List[str],
+    ) -> None:
+        if pending_batch:
+            saved_path = save_json_to_dir(
+                pending_batch,
+                DATASETS_FOLDER,
+                regionId,
+                total_saved,
+                elo=self.elo,
+            )
+            if saved_path is not None:
+                pending_batch.clear()
+            else:
+                self.logger.error(
+                    f"[{self.region}/{self.elo}] Failed to flush {len(pending_batch)} "
+                    "matches; keeping batch in memory."
+                )
+        if self.scrape_state is not None and newly_filtered_ids:
+            self.scrape_state.add_filtered_ids(newly_filtered_ids)
+            self.scrape_state.save()
+            newly_filtered_ids.clear()
 
+    def _cancel_remaining_futures(
+        self, futures: Dict[Any, str], cancelled: bool
+    ) -> bool:
+        if self._should_stop() and not cancelled:
+            self.logger.info(
+                f"[{self.region}/{self.elo}] Stop requested; "
+                "cancelling remaining tasks."
+            )
+            for f in futures:
+                f.cancel()
+            return True
+        return cancelled
+
+    def _collect_pending_match_ids(
+        self, regionId: str, shared_seen_ids: Optional[Set[str]]
+    ) -> Optional[List[str]]:
         match_ids = self.get_match_ids()
+        if self._should_stop():
+            return None
+
         existing_ids = get_existing_match_ids(f"{DATASETS_FOLDER}/{regionId}")
         if shared_seen_ids:
             existing_ids |= shared_seen_ids
@@ -280,15 +319,26 @@ class Dataset:
 
         if shared_seen_ids is not None:
             shared_seen_ids.update(match_ids)
+        return sorted(match_ids)
 
-        ordered_match_ids = sorted(match_ids)
+    def extract_match_data(
+        self, regionId, shared_seen_ids: Optional[Set[str]] = None
+    ) -> List[Dict[str, Any]]:
+        """Extract detailed match data concurrently with incremental batch saves."""
+        ordered_match_ids = self._collect_pending_match_ids(regionId, shared_seen_ids)
+        if not ordered_match_ids:
+            return []
+
+        game_data: List[Dict[str, Any]] = []
+        pending_batch: List[Dict[str, Any]] = []
         t_start = perf_counter()
         game_missing_ban_count = 0
         filtered_out = 0
         newly_filtered_ids: List[str] = []
+        patches_label = sorted(self.patches) if self.patches else "all"
         self.logger.info(
             f"[{self.region}/{self.elo}] Extracting {len(ordered_match_ids)} matches "
-            f"(workers={self.match_workers}, patches={sorted(self.patches) if self.patches else 'all'})"
+            f"(workers={self.match_workers}, patches={patches_label})"
         )
 
         def _fetch_one(gid: str) -> Any:
@@ -305,14 +355,7 @@ class Dataset:
                 for future in tqdm(
                     as_completed(futures), total=len(futures), desc="Game count"
                 ):
-                    if self._should_stop() and not cancelled:
-                        self.logger.info(
-                            f"[{self.region}/{self.elo}] Stop requested; cancelling remaining tasks."
-                        )
-                        for f in futures:
-                            f.cancel()
-                        cancelled = True
-
+                    cancelled = self._cancel_remaining_futures(futures, cancelled)
                     if future.cancelled():
                         continue
                     gid = futures[future]
@@ -329,40 +372,18 @@ class Dataset:
                         pending_batch.append(parsed)
 
                         if len(pending_batch) >= self.save_after_iteration:
-                            save_json_to_dir(
+                            self._flush_pending(
                                 pending_batch,
-                                DATASETS_FOLDER,
                                 regionId,
                                 len(game_data),
-                                elo=self.elo,
+                                newly_filtered_ids,
                             )
-                            pending_batch.clear()
-                            if self.scrape_state is not None and newly_filtered_ids:
-                                self.scrape_state.add_filtered_ids(newly_filtered_ids)
-                                self.scrape_state.save()
-                                newly_filtered_ids.clear()
 
-                    if self._should_stop() and not cancelled:
-                        self.logger.info(
-                            f"[{self.region}/{self.elo}] Stop requested; cancelling remaining tasks."
-                        )
-                        for f in futures:
-                            f.cancel()
-                        cancelled = True
+                    cancelled = self._cancel_remaining_futures(futures, cancelled)
         finally:
-            if pending_batch:
-                save_json_to_dir(
-                    pending_batch,
-                    DATASETS_FOLDER,
-                    regionId,
-                    len(game_data),
-                    elo=self.elo,
-                )
-                pending_batch.clear()
-            if self.scrape_state is not None and newly_filtered_ids:
-                self.scrape_state.add_filtered_ids(newly_filtered_ids)
-                self.scrape_state.save()
-                newly_filtered_ids.clear()
+            self._flush_pending(
+                pending_batch, regionId, len(game_data), newly_filtered_ids
+            )
 
         if self.scrape_state is not None and not self._should_stop():
             self.scrape_state.mark_elo_completed(self.elo)
@@ -371,7 +392,8 @@ class Dataset:
         elapsed = perf_counter() - t_start
         rate = len(ordered_match_ids) / max(elapsed, 1e-6)
         self.logger.info(
-            f"[{self.region}/{self.elo}] Done in {elapsed:.1f}s ({rate:.1f} match/s) | "
-            f"kept={len(game_data)} | filtered={filtered_out} | missing_ban={game_missing_ban_count}"
+            f"[{self.region}/{self.elo}] Done in {elapsed:.1f}s ({rate:.1f} match/s) "
+            f"| kept={len(game_data)} | filtered={filtered_out} "
+            f"| missing_ban={game_missing_ban_count}"
         )
         return game_data
