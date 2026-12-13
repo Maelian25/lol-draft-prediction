@@ -76,6 +76,27 @@ def parse_args():
         action="store_true",
         help="Ignore cached scrape state and scrape from scratch.",
     )
+    parser.add_argument(
+        "--from-hf",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="REPO_ID",
+        help=(
+            "Load dataset from Hugging Face Datasets "
+            "(uses HF_DATASET_REPO from .env if REPO_ID is omitted)."
+        ),
+    )
+    parser.add_argument(
+        "--hf-file",
+        default="latest.parquet",
+        help="Parquet filename inside the HF dataset repo (default: latest.parquet).",
+    )
+    parser.add_argument(
+        "--dataset-file",
+        default=None,
+        help="Load dataset directly from a local consolidated .parquet file.",
+    )
     return parser.parse_args()
 
 
@@ -112,16 +133,34 @@ def main():
 
         log_section(logger, "Stage 1: Scraping / Loading")
         t0 = perf_counter()
-        df_world = scrape_world_data(
-            max_workers=args.max_workers,
-            no_scrape=args.no_scrape,
-            patches=args.patches,
-            game_count=args.game_count,
-            start_time=start_time,
-            match_workers=args.match_workers,
-            stop_event=stop_event,
-            fresh=args.fresh_scrape,
-        )
+        if args.dataset_file or args.from_hf is not None:
+            import os
+            from src.utils.hf_dataset import load_world_dataset
+
+            hf_repo = None
+            if args.from_hf is not None:
+                hf_repo = args.from_hf or os.getenv("HF_DATASET_REPO")
+                if not hf_repo:
+                    raise SystemExit(
+                        "Pass --from-hf <user/repo> or set HF_DATASET_REPO in .env."
+                    )
+            df_world = load_world_dataset(
+                hf_repo=hf_repo,
+                hf_file=args.hf_file,
+                dataset_file=args.dataset_file,
+                patches=args.patches,
+            )
+        else:
+            df_world = scrape_world_data(
+                max_workers=args.max_workers,
+                no_scrape=args.no_scrape,
+                patches=args.patches,
+                game_count=args.game_count,
+                start_time=start_time,
+                match_workers=args.match_workers,
+                stop_event=stop_event,
+                fresh=args.fresh_scrape,
+            )
         logger.info(
             f"Stage 1 finished in {perf_counter() - t0:.1f}s ({len(df_world)} matches)"
         )

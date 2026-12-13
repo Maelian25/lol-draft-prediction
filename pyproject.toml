@@ -128,6 +128,8 @@ test = "lol_draft_prediction.cli:test_cmd"
 lint = "lol_draft_prediction.cli:lint_cmd"
 clean = "lol_draft_prediction.cli:clean_cmd"
 upload-hf = "lol_draft_prediction.cli:upload_hf_cmd"
+upload-dataset = "lol_draft_prediction.cli:upload_dataset_cmd"
+download-dataset = "lol_draft_prediction.cli:download_dataset_cmd"
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]

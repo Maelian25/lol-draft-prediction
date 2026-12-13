@@ -168,6 +168,62 @@ def scrap_cmd(argv: Optional[List[str]] = None) -> None:
         )
 
 
+def _add_dataset_source_args(parser: argparse.ArgumentParser) -> None:
+    """Add optional Hugging Face / local Parquet dataset loading arguments."""
+    parser.add_argument(
+        "--from-hf",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="REPO_ID",
+        help=(
+            "Load dataset from Hugging Face Datasets "
+            "(uses HF_DATASET_REPO from .env if REPO_ID is omitted)."
+        ),
+    )
+    parser.add_argument(
+        "--hf-file",
+        default="latest.parquet",
+        help="Parquet filename inside the HF dataset repo (default: latest.parquet).",
+    )
+    parser.add_argument(
+        "--dataset-file",
+        default=None,
+        help="Load dataset directly from a local consolidated .parquet file.",
+    )
+
+
+def _resolve_hf_repo(repo_arg: Optional[str]) -> str:
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except ImportError:
+        pass
+    repo = repo_arg or os.getenv("HF_DATASET_REPO")
+    if not repo:
+        raise SystemExit(
+            "Aucun repo Hugging Face fourni : passe --repo-id / --from-hf <user/repo> "
+            "ou définis HF_DATASET_REPO dans .env."
+        )
+    return repo
+
+
+def _load_external_dataset_if_requested(args: argparse.Namespace):
+    """Return df_world from local Parquet or HF Datasets if requested, else None."""
+    if not args.dataset_file and args.from_hf is None:
+        return None
+    from src.utils.hf_dataset import load_world_dataset
+
+    hf_repo = _resolve_hf_repo(args.from_hf) if args.from_hf is not None else None
+    return load_world_dataset(
+        hf_repo=hf_repo,
+        hf_file=args.hf_file,
+        dataset_file=args.dataset_file,
+        patches=args.patches,
+    )
+
+
 def analyze_cmd(argv: Optional[List[str]] = None) -> None:
     """Run dataset analysis, compute synergy/counter matrices, and build game states."""
     parser = argparse.ArgumentParser(
@@ -201,6 +257,7 @@ def analyze_cmd(argv: Optional[List[str]] = None) -> None:
         default=None,
         help="Max concurrent region loaders.",
     )
+    _add_dataset_source_args(parser)
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
@@ -209,11 +266,13 @@ def analyze_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
 
-    df_world = scrape_world_data(
-        max_workers=args.max_workers,
-        no_scrape=True,
-        patches=args.patches,
-    )
+    df_world = _load_external_dataset_if_requested(args)
+    if df_world is None:
+        df_world = scrape_world_data(
+            max_workers=args.max_workers,
+            no_scrape=True,
+            patches=args.patches,
+        )
     run_analysis(
         df_world,
         patches=args.patches,
@@ -224,7 +283,7 @@ def analyze_cmd(argv: Optional[List[str]] = None) -> None:
 
 
 def train_cmd(argv: Optional[List[str]] = None) -> None:
-    """Train DraftTransformer and/or DraftMLP models on cached match data."""
+    """Train DraftTransformer and/or DraftMLP models on cached or HF match data."""
     parser = argparse.ArgumentParser(
         prog="train",
         description="Train draft prediction models on cached match datasets.",
@@ -257,6 +316,7 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
         default=None,
         help="Max concurrent region loaders.",
     )
+    _add_dataset_source_args(parser)
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
@@ -266,11 +326,13 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
 
-    df_world = scrape_world_data(
-        max_workers=args.max_workers,
-        no_scrape=True,
-        patches=args.patches,
-    )
+    df_world = _load_external_dataset_if_requested(args)
+    if df_world is None:
+        df_world = scrape_world_data(
+            max_workers=args.max_workers,
+            no_scrape=True,
+            patches=args.patches,
+        )
     matches_states = run_analysis(
         df_world,
         patches=args.patches,
@@ -371,6 +433,7 @@ def pipeline_cmd(argv: Optional[List[str]] = None) -> None:
         action="store_true",
         help="Resume training from the latest saved checkpoint.",
     )
+    _add_dataset_source_args(parser)
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
@@ -380,22 +443,24 @@ def pipeline_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
 
-    stop_event = threading.Event()
-    with _stop_signal_handlers(stop_event):
-        df_world = scrape_world_data(
-            max_workers=args.max_workers,
-            no_scrape=args.no_scrape,
-            patches=args.patches,
-            game_count=args.game_count,
-            start_time=_parse_since(args.since),
-            match_workers=args.match_workers,
-            stop_event=stop_event,
-            fresh=args.fresh,
-        )
+    df_world = _load_external_dataset_if_requested(args)
+    if df_world is None:
+        stop_event = threading.Event()
+        with _stop_signal_handlers(stop_event):
+            df_world = scrape_world_data(
+                max_workers=args.max_workers,
+                no_scrape=args.no_scrape,
+                patches=args.patches,
+                game_count=args.game_count,
+                start_time=_parse_since(args.since),
+                match_workers=args.match_workers,
+                stop_event=stop_event,
+                fresh=args.fresh,
+            )
 
-    if stop_event.is_set():
-        print("Scraping interrompu proprement ; analyse et entraînement ignorés.")
-        return
+        if stop_event.is_set():
+            print("Scraping interrompu proprement ; analyse et entraînement ignorés.")
+            return
 
     matches_states = run_analysis(
         df_world,
@@ -671,6 +736,99 @@ def upload_hf_cmd(argv: Optional[List[str]] = None) -> None:
     )
 
 
+def upload_dataset_cmd(argv: Optional[List[str]] = None) -> None:
+    """Consolidate scraped JSON batches to Parquet and upload to HF Datasets."""
+    parser = argparse.ArgumentParser(
+        prog="upload-dataset",
+        description="Export scraped matches to Parquet and upload to Hugging Face.",
+    )
+    parser.add_argument(
+        "--repo-id",
+        default=None,
+        help="HF dataset repo id (defaults to HF_DATASET_REPO in .env).",
+    )
+    parser.add_argument(
+        "--patches",
+        nargs="+",
+        default=None,
+        help="Optional patch filter (e.g. --patches 16.23 16.24).",
+    )
+    parser.add_argument(
+        "--file",
+        dest="filename",
+        default=None,
+        help="Target Parquet filename in the HF repo.",
+    )
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="Create the HF dataset repo as public (default: private).",
+    )
+    parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Only export the consolidated .parquet locally without uploading.",
+    )
+    args = parser.parse_args(argv)
+
+    _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
+    from src.utils.hf_dataset import export_dataset_parquet, upload_dataset_hf
+
+    if args.local_only:
+        out = export_dataset_parquet(patches=args.patches)
+        print(f"Dataset exporté localement : {out}")
+        return
+
+    repo_id = _resolve_hf_repo(args.repo_id)
+    local_pq = upload_dataset_hf(
+        repo_id=repo_id,
+        filename=args.filename,
+        patches=args.patches,
+        private=not args.public,
+    )
+    print(f"Dataset uploadé : {local_pq} -> hf://datasets/{repo_id}")
+
+
+def download_dataset_cmd(argv: Optional[List[str]] = None) -> None:
+    """Download a consolidated Parquet dataset from Hugging Face Datasets."""
+    parser = argparse.ArgumentParser(
+        prog="download-dataset",
+        description="Download a Parquet dataset from Hugging Face Datasets.",
+    )
+    parser.add_argument(
+        "--repo-id",
+        default=None,
+        help="HF dataset repo id (defaults to HF_DATASET_REPO in .env).",
+    )
+    parser.add_argument(
+        "--file",
+        dest="filename",
+        default="latest.parquet",
+        help="Parquet filename inside the HF repo (default: latest.parquet).",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default="./data/processed",
+        help="Local destination folder (default: ./data/processed).",
+    )
+    args = parser.parse_args(argv)
+
+    _ensure_project_on_sys_path()
+    if PROJECT_ROOT.is_dir():
+        os.chdir(PROJECT_ROOT)
+    from src.utils.hf_dataset import download_dataset_hf
+
+    repo_id = _resolve_hf_repo(args.repo_id)
+    dest = download_dataset_hf(
+        repo_id=repo_id,
+        filename=args.filename,
+        output_dir=args.output_dir,
+    )
+    print(f"Dataset téléchargé : {dest}")
+
+
 def help_cmd(argv: Optional[List[str]] = None) -> None:
     """Display all available project CLI commands."""
     parser = argparse.ArgumentParser(
@@ -682,8 +840,8 @@ def help_cmd(argv: Optional[List[str]] = None) -> None:
     commands = [
         ("lol-draft-prediction", "Affiche cette aide et la liste des commandes"),
         ("scrap", "Scrape les matchs Ranked SoloQ (reprise automatique)"),
-        ("analyze", "Calcule les matrices synergie/counter et game_states"),
-        ("train", "Entraîne le Transformer et/ou le MLP"),
+        ("analyze", "Calcule matrices & game_states (local ou --from-hf)"),
+        ("train", "Entraîne Transformer et/ou MLP (local ou --from-hf)"),
         ("pipeline", "Lance le pipeline complet (scrap -> analyze -> train)"),
         ("backend", "Démarre le serveur FastAPI (Uvicorn)"),
         ("frontend", "Démarre le serveur de dev React/Vite"),
@@ -692,6 +850,8 @@ def help_cmd(argv: Optional[List[str]] = None) -> None:
         ("lint", "Vérifie le style avec black et flake8 (--fix pour formater)"),
         ("clean", "Supprime datasets, matrices et checkpoints (--yes / --dry-run)"),
         ("upload-hf", "Publie les poids .pth sur Hugging Face Hub"),
+        ("upload-dataset", "Consolide en Parquet et publie sur HF Datasets"),
+        ("download-dataset", "Télécharge un dataset Parquet depuis HF Datasets"),
     ]
     print("Commandes disponibles (via `uv run <commande> --help`) :\n")
     for name, desc in commands:

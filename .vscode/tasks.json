@@ -90,6 +90,38 @@
             "type": "shell",
             "command": "${workspaceFolder}/.venv/bin/upload-hf",
             "problemMatcher": []
+        },
+        {
+            "label": "upload-dataset",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/upload-dataset",
+            "problemMatcher": []
+        },
+        {
+            "label": "download-dataset",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/download-dataset",
+            "problemMatcher": []
+        },
+        {
+            "label": "analyze (from HF)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/analyze",
+            "args": [
+                "--from-hf",
+                "--no-plots"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "train (from HF)",
+            "type": "shell",
+            "command": "${workspaceFolder}/.venv/bin/train",
+            "args": [
+                "--from-hf",
+                "--rebuild"
+            ],
+            "problemMatcher": []
         }
     ]
 }
