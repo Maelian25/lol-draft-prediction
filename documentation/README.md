@@ -1,67 +1,67 @@
 # Documentation — LoL Draft Prediction
 
-Bienvenue dans la documentation du projet **League of Legends Draft Prediction**.  
-Tout est organisé autour de commandes courtes utilisables directement depuis ton terminal (avec `.venv` activé ou via `uv run <commande>`) ou depuis la palette de tâches VS Code (`Cmd+Shift+P` → **Tasks: Run Task**).
+Welcome to the **League of Legends Draft Prediction** documentation.  
+All common workflows are exposed as short CLI commands runnable from your terminal (with `.venv` activated or via `uv run <command>`) and from VS Code (`Cmd+Shift+P` → **Tasks: Run Task**).
 
-## Sommaire
+## Table of Contents
 
-1. [**Commandes CLI & tâches VS Code**](CLI_ET_VSCODE.md) — Liste complète des 14 commandes (`scrap`, `analyze`, `train`, `dev`, `clean`, etc.) et intégration VS Code.
-2. [**Scraping & reprise automatique**](SCRAPING_ET_REPRISE.md) — Scraper plusieurs patchs, interrompre proprement avec `Ctrl+C`, reprendre sans rien perdre, et forcer un run neuf (`--fresh`).
-3. [**Datasets Parquet & Hugging Face**](HUGGINGFACE_DATASETS.md) — Consolider les JSON en `.parquet`, publier/télécharger sur Hugging Face Datasets (`upload-dataset`, `download-dataset`), et entraîner directement depuis Hugging Face (`--from-hf`).
-4. [**Entraînement & application Web**](APPLICATION_ET_ENTRAINEMENT.md) — Lancer l'analyse, entraîner le Transformer et/ou le MLP, démarrer le backend FastAPI + frontend React, lancer les tests et nettoyer le projet.
+1. [**CLI Commands & VS Code Tasks**](CLI_AND_VSCODE.md) — Full reference for all 14 commands (`scrap`, `analyze`, `train`, `dev`, `clean`, etc.) and VS Code integration.
+2. [**Scraping & Automatic Resume**](SCRAPING_AND_RESUME.md) — Multi-region Riot API scraping, graceful `Ctrl+C` interruption, `.scrape_state.json` checkpoints, and `--fresh` runs.
+3. [**Parquet Datasets & Hugging Face Hub**](HUGGINGFACE_DATASETS.md) — Consolidate JSON batches into Parquet, upload/download via Hugging Face Datasets (`upload-dataset`, `download-dataset`), train directly from HF (`--from-hf`), and publish model weights (`upload-hf`).
+4. [**New Patch Retraining & Web App Guide**](RETRAINING_GUIDE.md) — End-to-end guide for cleaning old artifacts, retraining on a new League patch, monitoring with TensorBoard, running the FastAPI + React app, and running tests/linters.
 
 ---
 
-## Démarrage rapide (5 minutes)
+## 5-Minute Quickstart
 
-### 1. Installer / synchroniser l'environnement
+### 1. Sync the environment
 
 ```bash
 uv sync
 source .venv/bin/activate
 ```
 
-Vérifie que les commandes sont prêtes :
+Verify that the CLI commands are installed:
 
 ```bash
 lol-draft-prediction
 ```
 
-### 2. Configurer `.env`
+### 2. Configure `.env`
 
 ```bash
 cp .env.example .env
 ```
 
-Renseigne les variables utiles dans `.env` :
+Fill in the variables you need in `.env`:
 
 ```env
-# Obligatoire pour scraper (clé Riot Developer, renouvelable toutes les 24h)
+# Required for Riot API scraping (renew every 24h for Riot dev keys)
 RIOT_API_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 
-# Optionnel : forcer une version Data Dragon précise (ex. 16.24.1)
+# Optional: pin a specific Data Dragon version (e.g. 16.24.1); leave empty for latest
 DDRAGON_VERSION=
 
-# Optionnel : pour uploader/télécharger datasets et modèles sur Hugging Face
+# Optional: Hugging Face Hub credentials for dataset & model sync
 HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
-HF_DATASET_REPO=ton-user/lol-draft-dataset
+HF_DATASET_REPO=your-user/lol-draft-dataset
 ```
 
-### 3. Commandes les plus fréquentes
+### 3. Most common commands
 
 ```bash
-# Lancer l'app (Backend FastAPI + Frontend React)
+# Start Backend (FastAPI) + Frontend (React/Vite) together
 dev
 
-# Scraper les 2 derniers patchs (reprenable après Ctrl+C)
+# Scrape the latest 2 patches (resumable after Ctrl+C)
 scrap --patches 16.23 16.24 --since 2026-11-18
 
-# Exporter le dataset en Parquet et l'envoyer sur Hugging Face
+# Consolidate JSONs to Parquet and upload to Hugging Face Datasets
 upload-dataset --patches 16.23 16.24
 
-# Analyser et entraîner les deux modèles (local ou directement depuis HF)
-analyze --patches 16.23 16.24 --no-plots
+# Build matrices & train both models (local data or directly from Hugging Face)
+analyze --patches 16.23 16.24 --no-plots --rebuild
 train --model both --rebuild
-# ou depuis Hugging Face :
+# or directly from Hugging Face:
 train --from-hf --model both --rebuild
 ```
