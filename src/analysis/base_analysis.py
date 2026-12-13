@@ -1,4 +1,6 @@
+import os
 from typing import List, Optional
+from matplotlib import pyplot as plt
 import pandas as pd
 from sklearn import preprocessing
 
@@ -38,6 +40,15 @@ class BaseAnalysis:
         self.__define_encoders()
 
         self.num_matches = len(self.dataset)
+
+    def save_plot(self, filename: str, output_dir: str = "./data/plots") -> str:
+        """Save the current matplotlib figure as a PNG file and close it."""
+        os.makedirs(output_dir, exist_ok=True)
+        path = os.path.join(output_dir, filename)
+        plt.savefig(path, dpi=150, bbox_inches="tight")
+        plt.close()
+        self.logger.info(f"Saved plot -> {path}")
+        return path
 
     def __clean_dataset(self):
         """
