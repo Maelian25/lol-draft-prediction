@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Set
 from tqdm import tqdm
 
+from src.data_scrapping.scrape_state import ScrapeState
 from src.utils.constants import DATASETS_FOLDER
 from src.utils.data_helper import (
     get_existing_match_ids,
@@ -13,6 +15,9 @@ from src.utils.data_helper import (
 )
 from src.utils.general_helper import convert_unix_timestamp_to_date
 from src.utils.logger_config import get_logger
+
+
+_SKIPPED_ON_STOP = object()
 
 
 class Dataset:
@@ -33,6 +38,9 @@ class Dataset:
         min_duration_minutes: float = 5.0,
         start_time: Optional[int] = None,
         match_workers: int = 4,
+        stop_event: Optional[threading.Event] = None,
+        scrape_state: Optional[ScrapeState] = None,
+        fresh: bool = False,
     ) -> None:
         self.region = region
         self.queue = queue
@@ -44,6 +52,9 @@ class Dataset:
         self.min_duration_minutes = min_duration_minutes
         self.start_time = start_time
         self.match_workers = max(1, match_workers)
+        self.stop_event = stop_event
+        self.scrape_state = scrape_state
+        self.fresh = fresh
         self.logger = get_logger(
             f"Dataset.{self.region}.{self.elo}",
             f"data_scrapping_{self.region.lower()}.log",
@@ -97,15 +108,35 @@ class Dataset:
         self._challenger_players = summoners_puuid[: self.player_count]
         return self._challenger_players
 
+    def _should_stop(self) -> bool:
+        return self.stop_event is not None and self.stop_event.is_set()
+
     def get_match_ids(self):
         """Get unique match ids for every player"""
+        if self.scrape_state is not None and not self.fresh:
+            cached_ids = self.scrape_state.get_discovered_ids(self.elo)
+            if cached_ids is not None:
+                self.logger.info(
+                    f"Using {len(cached_ids)} cached match IDs for {self.region}/{self.elo}"
+                )
+                return cached_ids
+
         match_ids = set()
+        if self._should_stop():
+            return match_ids
+
         players = self.get_challenger_player_list()
 
         self.logger.info(f"Getting matches for {len(players)} players...")
 
         time_param = f"&startTime={self.start_time}" if self.start_time else ""
         for player_puuid in tqdm(players, desc="Player count"):
+            if self._should_stop():
+                self.logger.info(
+                    f"[{self.region}/{self.elo}] Stop requested during match ID discovery."
+                )
+                break
+
             request_url = (
                 f"https://{self.match_host}{self.matches_url}{player_puuid}"
                 f"/ids?queue=420&count={self.game_count}{time_param}"
@@ -116,6 +147,10 @@ class Dataset:
                 match_ids.update(data)
             else:
                 self.logger.warning(f"No match found for player {player_puuid[:8]}...")
+
+        if self.scrape_state is not None and not self._should_stop():
+            self.scrape_state.set_discovered_ids(self.elo, match_ids)
+            self.scrape_state.save()
 
         self.logger.info(
             f"Total of unique ranked match IDs found: {len(match_ids)}"
@@ -227,6 +262,8 @@ class Dataset:
         existing_ids = get_existing_match_ids(f"{DATASETS_FOLDER}/{regionId}")
         if shared_seen_ids:
             existing_ids |= shared_seen_ids
+        if self.scrape_state is not None and not self.fresh:
+            existing_ids |= self.scrape_state.filtered_match_ids
 
         if existing_ids:
             before = len(match_ids)
@@ -236,54 +273,103 @@ class Dataset:
             )
 
         if not match_ids:
+            if self.scrape_state is not None and not self._should_stop():
+                self.scrape_state.mark_elo_completed(self.elo)
+                self.scrape_state.save()
             return []
 
         if shared_seen_ids is not None:
             shared_seen_ids.update(match_ids)
 
+        ordered_match_ids = sorted(match_ids)
         t_start = perf_counter()
         game_missing_ban_count = 0
         filtered_out = 0
+        newly_filtered_ids: List[str] = []
         self.logger.info(
-            f"[{self.region}/{self.elo}] Extracting {len(match_ids)} matches "
+            f"[{self.region}/{self.elo}] Extracting {len(ordered_match_ids)} matches "
             f"(workers={self.match_workers}, patches={sorted(self.patches) if self.patches else 'all'})"
         )
 
-        with ThreadPoolExecutor(max_workers=self.match_workers) as executor:
-            futures = [
-                executor.submit(self._fetch_and_parse_match, gid) for gid in match_ids
-            ]
-            for future in tqdm(as_completed(futures), total=len(futures), desc="Game count"):
-                parsed = future.result()
-                if not parsed:
-                    filtered_out += 1
-                    continue
-                if parsed["missing_ban"]:
-                    game_missing_ban_count += 1
-                game_data.append(parsed)
-                pending_batch.append(parsed)
+        def _fetch_one(gid: str) -> Any:
+            if self._should_stop():
+                return _SKIPPED_ON_STOP
+            return self._fetch_and_parse_match(gid)
 
-                if len(pending_batch) >= self.save_after_iteration:
-                    save_json_to_dir(
-                        pending_batch,
-                        DATASETS_FOLDER,
-                        regionId,
-                        len(game_data),
-                        elo=self.elo,
-                    )
-                    pending_batch.clear()
+        try:
+            with ThreadPoolExecutor(max_workers=self.match_workers) as executor:
+                futures = {
+                    executor.submit(_fetch_one, gid): gid for gid in ordered_match_ids
+                }
+                cancelled = False
+                for future in tqdm(
+                    as_completed(futures), total=len(futures), desc="Game count"
+                ):
+                    if self._should_stop() and not cancelled:
+                        self.logger.info(
+                            f"[{self.region}/{self.elo}] Stop requested; cancelling remaining tasks."
+                        )
+                        for f in futures:
+                            f.cancel()
+                        cancelled = True
 
-        if pending_batch:
-            save_json_to_dir(
-                pending_batch,
-                DATASETS_FOLDER,
-                regionId,
-                len(game_data),
-                elo=self.elo,
-            )
+                    if future.cancelled():
+                        continue
+                    gid = futures[future]
+                    parsed = future.result()
+                    if parsed is _SKIPPED_ON_STOP:
+                        continue
+                    if not parsed:
+                        filtered_out += 1
+                        newly_filtered_ids.append(gid)
+                    else:
+                        if parsed["missing_ban"]:
+                            game_missing_ban_count += 1
+                        game_data.append(parsed)
+                        pending_batch.append(parsed)
+
+                        if len(pending_batch) >= self.save_after_iteration:
+                            save_json_to_dir(
+                                pending_batch,
+                                DATASETS_FOLDER,
+                                regionId,
+                                len(game_data),
+                                elo=self.elo,
+                            )
+                            pending_batch.clear()
+                            if self.scrape_state is not None and newly_filtered_ids:
+                                self.scrape_state.add_filtered_ids(newly_filtered_ids)
+                                self.scrape_state.save()
+                                newly_filtered_ids.clear()
+
+                    if self._should_stop() and not cancelled:
+                        self.logger.info(
+                            f"[{self.region}/{self.elo}] Stop requested; cancelling remaining tasks."
+                        )
+                        for f in futures:
+                            f.cancel()
+                        cancelled = True
+        finally:
+            if pending_batch:
+                save_json_to_dir(
+                    pending_batch,
+                    DATASETS_FOLDER,
+                    regionId,
+                    len(game_data),
+                    elo=self.elo,
+                )
+                pending_batch.clear()
+            if self.scrape_state is not None and newly_filtered_ids:
+                self.scrape_state.add_filtered_ids(newly_filtered_ids)
+                self.scrape_state.save()
+                newly_filtered_ids.clear()
+
+        if self.scrape_state is not None and not self._should_stop():
+            self.scrape_state.mark_elo_completed(self.elo)
+            self.scrape_state.save()
 
         elapsed = perf_counter() - t_start
-        rate = len(match_ids) / max(elapsed, 1e-6)
+        rate = len(ordered_match_ids) / max(elapsed, 1e-6)
         self.logger.info(
             f"[{self.region}/{self.elo}] Done in {elapsed:.1f}s ({rate:.1f} match/s) | "
             f"kept={len(game_data)} | filtered={filtered_out} | missing_ban={game_missing_ban_count}"
