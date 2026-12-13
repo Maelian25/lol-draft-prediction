@@ -1,6 +1,15 @@
 export type Side = 'blue' | 'red'
 export type Phase = 'ban' | 'pick'
 export type RoleIndex = 0 | 1 | 2 | 3 | 4
+export type DraftMode = 'solo' | 'vs_ai_blue' | 'vs_ai_red' | 'ai_vs_ai'
+export type SeriesFormat = 'bo1' | 'bo3' | 'bo5'
+
+export interface FearlessGameRecord {
+  gameNumber: number
+  bluePickIds: number[]
+  redPickIds: number[]
+  blueWinrate: number
+}
 
 export const ROLE_LABELS: Record<RoleIndex, string> = {
   0: 'TOP',
@@ -10,14 +19,35 @@ export const ROLE_LABELS: Record<RoleIndex, string> = {
   4: 'SUP',
 }
 
+export interface ChampionInfo {
+  attack: number
+  defense: number
+  magic: number
+  difficulty: number
+}
+
+export interface ChampionStats {
+  hp: number
+  armor: number
+  spellblock: number
+  movespeed: number
+  attackrange: number
+  attackdamage: number
+}
+
 export interface Champion {
   id: number
   key: string
   name: string
   title: string
+  blurb?: string
+  partype?: string
   tags: string[]
+  info?: ChampionInfo
+  stats?: ChampionStats
   image_url: string
   loading_url: string
+  splash_url: string
 }
 
 export interface ModelInfo {
@@ -34,6 +64,12 @@ export interface ChampionRecommendation {
   probability: number
 }
 
+export interface DraftScores {
+  blue_synergy: number | null
+  red_synergy: number | null
+  counter_score: number | null
+}
+
 export interface PredictionResponse {
   top_champions: number[]
   recommendations: ChampionRecommendation[]
@@ -43,14 +79,24 @@ export interface PredictionResponse {
   blue_winrate: number
   red_winrate: number
   weights_loaded: boolean
+  draft_scores?: DraftScores
 }
 
 export interface DraftStep {
   step: number
   side: Side
   phase: Phase
-  slotIndex: number // 0..4 within that team's bans or picks
+  slotIndex: number
   label: string
+}
+
+export interface WinratePoint {
+  step: number
+  label: string
+  blueWinrate: number
+  champion?: Champion
+  side?: Side
+  phase?: Phase
 }
 
 /**
@@ -92,9 +138,18 @@ export interface PickSlot {
 }
 
 export interface DraftState {
-  step: number // 0..20 (20 = draft complete)
+  step: number
   blueBans: (Champion | null)[]
   redBans: (Champion | null)[]
   bluePicks: PickSlot[]
   redPicks: PickSlot[]
+}
+
+export interface SavedDraft {
+  id: string
+  createdAt: string
+  modelLabel: string
+  blueWinrate: number
+  draft: DraftState
+  winrateHistory: WinratePoint[]
 }
