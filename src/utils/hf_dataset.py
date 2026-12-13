@@ -149,8 +149,8 @@ def _import_hf_hub():
         from huggingface_hub import HfApi, hf_hub_download
     except ImportError as exc:
         raise SystemExit(
-            "huggingface_hub est requis : "
-            "installe-le avec `uv pip install huggingface_hub`"
+            "huggingface_hub is required : "
+            "install it using `uv pip install huggingface_hub`"
         ) from exc
     return HfApi, hf_hub_download
 

@@ -41,6 +41,7 @@ dependencies = [
     "httpcore==1.0.9",
     "httptools==0.7.1",
     "httpx==0.28.1",
+    "huggingface-hub>=1.16.1",
     "identify==2.6.15",
     "idna==3.11",
     "iniconfig==2.3.0",
