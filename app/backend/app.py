@@ -127,12 +127,13 @@ def model_list():
 
 
 @fastapi_app.get("/champions")
-def champions_list():
+def champions_list(locale: str = "en_US"):
     """Retrieve League of Legends champions metadata and Data Dragon icon URLs."""
     try:
-        champions = get_champions_list()
+        champions = get_champions_list(locale=locale)
         return {
             "version": DDRAGONVERSION,
+            "locale": locale,
             "count": len(champions),
             "champions": champions,
         }
@@ -170,6 +171,9 @@ async def predict_draft(data: DraftInput):
     t0 = perf_counter()
     with torch.no_grad():
         tensors, id2idx = predictor.preprocess_input(data, device=device)
+        draft_scores = predictor.compute_draft_scores(
+            data.current_blue_picks, data.current_red_picks
+        )
 
         try:
             champ_logits, role_logits, wr_logits = predictor.predict_with_model(
@@ -187,6 +191,7 @@ async def predict_draft(data: DraftInput):
             used_champ_ids=used_champ_ids,
             weights_loaded=weights_loaded,
             next_side=data.next_side,
+            draft_scores=draft_scores,
         )
         elapsed_ms = (perf_counter() - t0) * 1000.0
         top1 = result["top_champions"][0] if result["top_champions"] else None

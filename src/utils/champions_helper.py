@@ -43,28 +43,46 @@ CHAMPION_ICON_BASE_URL = (
 CHAMPION_SPLASH_BASE_URL = (
     "https://ddragon.leagueoflegends.com/cdn/img/champion/loading"
 )
-LOCAL_CACHE_PATH = Path("./data/representation/ddragon_champions_cache.json")
+CHAMPION_FULL_SPLASH_BASE_URL = (
+    "https://ddragon.leagueoflegends.com/cdn/img/champion/splash"
+)
+CACHE_DIR = Path("./data/representation")
+SUPPORTED_LOCALES = {"en_US", "fr_FR"}
 
 
-@lru_cache(maxsize=1)
-def _fetch_raw_ddragon_champions() -> Dict[str, Any]:
+def _cache_path_for_locale(locale: str) -> Path:
+    if locale == "en_US":
+        return CACHE_DIR / "ddragon_champions_cache.json"
+    return CACHE_DIR / f"ddragon_champions_cache_{locale}.json"
+
+
+@lru_cache(maxsize=4)
+def _fetch_raw_ddragon_champions(locale: str = "en_US") -> Dict[str, Any]:
     """Fetch and cache raw Data Dragon champion JSON (with local disk fallback)."""
+    safe_locale = locale if locale in SUPPORTED_LOCALES else "en_US"
+    url = (
+        f"https://ddragon.leagueoflegends.com/cdn/"
+        f"{DDRAGONVERSION}/data/{safe_locale}/champion.json"
+    )
+    cache_path = _cache_path_for_locale(safe_locale)
     try:
-        response = requests.get(CHAMPION_FILE_URL, timeout=15)
+        response = requests.get(url, timeout=15)
         response.raise_for_status()
         data = response.json().get("data", {})
         if data:
             try:
-                LOCAL_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-                LOCAL_CACHE_PATH.write_text(json.dumps(data), encoding="utf-8")
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(json.dumps(data), encoding="utf-8")
             except OSError as cache_err:
                 logger.debug("Could not write champion cache: %s", cache_err)
             return data
     except Exception as err:
-        logger.warning("Failed to fetch Data Dragon champions: %s", err)
-        if LOCAL_CACHE_PATH.exists():
-            logger.info("Using cached Data Dragon champions from %s", LOCAL_CACHE_PATH)
-            return json.loads(LOCAL_CACHE_PATH.read_text(encoding="utf-8"))
+        logger.warning("Failed to fetch Data Dragon champions (%s): %s", safe_locale, err)
+        if cache_path.exists():
+            logger.info("Using cached Data Dragon champions from %s", cache_path)
+            return json.loads(cache_path.read_text(encoding="utf-8"))
+        if safe_locale != "en_US":
+            return _fetch_raw_ddragon_champions("en_US")
         raise
     return {}
 
@@ -89,22 +107,41 @@ def get_champions_data() -> dict:
     return champ_data
 
 
-def get_champions_list() -> List[Dict[str, Any]]:
+def get_champions_list(locale: str = "en_US") -> List[Dict[str, Any]]:
     """Return sorted list of champions with metadata and Data Dragon image URLs."""
-    data = _fetch_raw_ddragon_champions()
+    data = _fetch_raw_ddragon_champions(locale)
     champions = []
     for champ_slug, info in data.items():
         champ_id = int(info["key"])
         image_file = info.get("image", {}).get("full", f"{champ_slug}.png")
+        raw_info = info.get("info") or {}
+        raw_stats = info.get("stats") or {}
         champions.append(
             {
                 "id": champ_id,
                 "key": champ_slug,
                 "name": info["name"],
                 "title": info.get("title", ""),
+                "blurb": info.get("blurb", ""),
+                "partype": info.get("partype", ""),
                 "tags": info.get("tags", []),
+                "info": {
+                    "attack": int(raw_info.get("attack", 0)),
+                    "defense": int(raw_info.get("defense", 0)),
+                    "magic": int(raw_info.get("magic", 0)),
+                    "difficulty": int(raw_info.get("difficulty", 0)),
+                },
+                "stats": {
+                    "hp": float(raw_stats.get("hp", 0)),
+                    "armor": float(raw_stats.get("armor", 0)),
+                    "spellblock": float(raw_stats.get("spellblock", 0)),
+                    "movespeed": float(raw_stats.get("movespeed", 0)),
+                    "attackrange": float(raw_stats.get("attackrange", 0)),
+                    "attackdamage": float(raw_stats.get("attackdamage", 0)),
+                },
                 "image_url": f"{CHAMPION_ICON_BASE_URL}/{image_file}",
                 "loading_url": f"{CHAMPION_SPLASH_BASE_URL}/{champ_slug}_0.jpg",
+                "splash_url": f"{CHAMPION_FULL_SPLASH_BASE_URL}/{champ_slug}_0.jpg",
             }
         )
     champions.sort(key=lambda c: c["name"])
