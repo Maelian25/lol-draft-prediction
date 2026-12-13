@@ -769,6 +769,16 @@ def upload_dataset_cmd(argv: Optional[List[str]] = None) -> None:
         action="store_true",
         help="Only export the consolidated .parquet locally without uploading.",
     )
+    parser.add_argument(
+        "--dataset-file",
+        default=None,
+        help="Upload an existing local .parquet file directly without re-exporting.",
+    )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Force re-exporting from JSONs even if the .parquet already exists.",
+    )
     args = parser.parse_args(argv)
 
     _ensure_project_on_sys_path()
@@ -787,6 +797,8 @@ def upload_dataset_cmd(argv: Optional[List[str]] = None) -> None:
         filename=args.filename,
         patches=args.patches,
         private=not args.public,
+        dataset_file=args.dataset_file,
+        rebuild=args.rebuild,
     )
     print(f"Dataset uploadé : {local_pq} -> hf://datasets/{repo_id}")
 

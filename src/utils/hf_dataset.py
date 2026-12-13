@@ -163,16 +163,29 @@ def upload_dataset_hf(
     private: bool = True,
     token: Optional[str] = None,
     update_latest: bool = True,
+    dataset_file: Optional[str | Path] = None,
+    rebuild: bool = False,
 ) -> Path:
-    """Export local JSON datasets to Parquet and upload to HF Datasets."""
+    """Upload an existing Parquet dataset or export local JSONs to Parquet first."""
     HfApi, _ = _import_hf_hub()
 
-    target_name = filename or _default_filename(patches)
-    local_parquet = export_dataset_parquet(
-        output_path=Path(DEFAULT_PROCESSED_DIR) / target_name,
-        datasets_dir=datasets_dir,
-        patches=patches,
-    )
+    if dataset_file is not None:
+        local_parquet = Path(dataset_file)
+        if not local_parquet.exists():
+            raise FileNotFoundError(f"Parquet dataset not found: {local_parquet}")
+        target_name = filename or local_parquet.name
+    else:
+        target_name = filename or _default_filename(patches)
+        candidate = Path(DEFAULT_PROCESSED_DIR) / target_name
+        if candidate.exists() and not rebuild:
+            logger.info(f"Reusing existing Parquet dataset: {candidate}")
+            local_parquet = candidate
+        else:
+            local_parquet = export_dataset_parquet(
+                output_path=candidate,
+                datasets_dir=datasets_dir,
+                patches=patches,
+            )
 
     api = HfApi(token=token or os.getenv("HF_TOKEN"))
     api.create_repo(
