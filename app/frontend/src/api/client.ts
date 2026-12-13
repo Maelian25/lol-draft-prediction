@@ -33,12 +33,22 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+export interface HealthResponse {
+  status: string
+  device: string
+  models: ModelInfo[]
+}
+
+export function getHealth(): Promise<HealthResponse> {
+  return fetchJson<HealthResponse>('/health')
+}
+
 export function getModels(): Promise<ModelInfo[]> {
   return fetchJson<ModelInfo[]>('/models')
 }
 
-export function getChampions(): Promise<ChampionsResponse> {
-  return fetchJson<ChampionsResponse>('/champions')
+export function getChampions(locale: 'fr_FR' | 'en_US' = 'en_US'): Promise<ChampionsResponse> {
+  return fetchJson<ChampionsResponse>(`/champions?locale=${locale}`)
 }
 
 export function predictDraft(payload: PredictPayload): Promise<PredictionResponse> {
