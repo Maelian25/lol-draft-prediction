@@ -2273,17 +2273,49 @@ select {
 
 .wr-chart-header {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.wr-chart-header-top {
+  display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  font-size: 0.7rem;
-  color: var(--text-muted);
+  height: 17px;
+  min-width: 0;
 }
 
-.wr-chart-readout {
+.wr-chart-title {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.wr-chart-pct {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wr-chart-subline {
+  height: 15px;
+  line-height: 15px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
   color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .wr-chart-svg {

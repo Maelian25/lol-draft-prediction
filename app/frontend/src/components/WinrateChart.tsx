@@ -50,15 +50,21 @@ export function WinrateChart({ points, t, height = 136 }: WinrateChartProps) {
   return (
     <div className="wr-chart-wrap">
       <div className="wr-chart-header">
-        <span>{t.winrateEvolution}</span>
-        {hovered && (
-          <span className="wr-chart-readout">
-            {hovered.point.label} :{' '}
-            <strong className={hovered.point.blueWinrate >= 0.5 ? 'blue-txt' : 'red-txt'}>
+        <div className="wr-chart-header-top">
+          <span className="wr-chart-title">{t.winrateEvolution}</span>
+          {hovered && (
+            <strong
+              className={`wr-chart-pct ${
+                hovered.point.blueWinrate >= 0.5 ? 'blue-txt' : 'red-txt'
+              }`}
+            >
               {(hovered.point.blueWinrate * 100).toFixed(1)}%
             </strong>
-          </span>
-        )}
+          )}
+        </div>
+        <div className="wr-chart-subline" title={hovered?.point.label ?? ''}>
+          {hovered ? hovered.point.label : '\u00A0'}
+        </div>
       </div>
 
       <svg viewBox={`0 0 ${width} ${height}`} className="wr-chart-svg">
