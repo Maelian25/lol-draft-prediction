@@ -1,26 +1,47 @@
-FROM python:3.12-slim
-WORKDIR /build
+# syntax=docker/dockerfile:1
 
-# Install system dependencies
-COPY requirements.txt .
+FROM python:3.14-slim AS runtime
 
-RUN pip install --upgrade pip && \
-    pip install --no-cache-dir gunicorn && \
-    pip install --no-cache-dir\
-    torch==2.3.1+cpu torchvision==0.18.1+cpu torchaudio==2.3.1+cpu -f https://download.pytorch.org/whl/torch_stable.html && \
-    pip install --no-cache-dir -r requirements.txt
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+# Install uv for fast, reproducible package installation
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
+# Install CPU-only PyTorch and lean runtime dependencies for FastAPI inference
+RUN uv pip install --system --no-cache \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      "torch" \
+      "fastapi>=0.122.0" \
+      "uvicorn[standard]>=0.38.0" \
+      "pydantic>=2.12.0" \
+      "numpy>=2.3.0" \
+      "pandas>=2.3.0" \
+      "pyarrow>=22.0.0" \
+      "requests>=2.32.0" \
+      "python-dotenv>=1.1.0" \
+      "huggingface_hub>=0.28.0"
 
 # Copy application code
-COPY . .
+COPY pyproject.toml ./
+COPY src ./src
+COPY app/backend ./app/backend
 
-# Expose the port the app runs on
-EXPOSE 10000
+# Create non-root user and writable runtime directories
+RUN useradd --create-home --shell /bin/bash appuser && \
+    mkdir -p /app/logs /app/app/backend/models /app/data/representation /app/data/matrices && \
+    chown -R appuser:appuser /app
 
-# Command to run the application
-CMD ["gunicorn", "app.backend.app:fastapi_app", \
-    "--bind", "0.0.0.0:10000", \
-    "-k", "uvicorn.workers.UvicornH11Worker", \
-    "--workers", "1", \
-    "--log-level", "info", \
-    "--access-logfile", "-", \
-    "--error-logfile", "-"]
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8000\")}/health', timeout=4)" || exit 1
+
+CMD ["sh", "-c", "uvicorn app.backend.app:fastapi_app --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -9,6 +9,7 @@ All common workflows are exposed as short CLI commands runnable from your termin
 2. [**Scraping & Automatic Resume**](SCRAPING_AND_RESUME.md) — Multi-region Riot API scraping, graceful `Ctrl+C` interruption, `.scrape_state.json` checkpoints, and `--fresh` runs.
 3. [**Parquet Datasets & Hugging Face Hub**](HUGGINGFACE_DATASETS.md) — Consolidate JSON batches into Parquet, upload/download via Hugging Face Datasets (`upload-dataset`, `download-dataset`), train directly from HF (`--from-hf`), and publish model weights (`upload-hf`).
 4. [**New Patch Retraining & Web App Guide**](RETRAINING_GUIDE.md) — End-to-end guide for cleaning old artifacts, retraining on a new League patch, monitoring with TensorBoard, running the FastAPI + React app, and running tests/linters.
+5. [**Docker & Server Deployment**](DEPLOYMENT_DOCKER.md) — Production Dockerfiles (`backend` + `frontend` Nginx), `docker-compose.yml`, and cloud/VPS deployment.
 
 ---
 
