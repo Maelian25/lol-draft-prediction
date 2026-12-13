@@ -1,6 +1,7 @@
 import argparse
 from datetime import datetime, timezone
-import os
+import signal
+import threading
 from time import perf_counter
 
 from src.pipeline import *
@@ -67,11 +68,27 @@ def parse_args():
         default=4,
         help="Concurrent match fetch threads per region (default: 4).",
     )
+    parser.add_argument(
+        "--fresh-scrape",
+        action="store_true",
+        help="Ignore cached scrape state and scrape from scratch.",
+    )
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+
+    stop_event = threading.Event()
+
+    def _handle_signal(signum, _frame):
+        logger.warning(
+            f"Received signal {signum}; flushing pending batches and stopping gracefully..."
+        )
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
 
     start_time = None
     if args.since:
@@ -85,7 +102,8 @@ def main():
             f"Config: model={args.model} | patches={args.patches or 'auto'} | "
             f"since={args.since or 'none'} | game_count={args.game_count} | "
             f"match_workers={args.match_workers} | no_scrape={args.no_scrape} | "
-            f"no_analysis={args.no_analysis} | no_train={args.no_train} | rebuild={args.rebuild}"
+            f"fresh_scrape={args.fresh_scrape} | no_analysis={args.no_analysis} | "
+            f"no_train={args.no_train} | rebuild={args.rebuild}"
         )
 
         log_section(logger, "Stage 1: Scraping / Loading")
@@ -97,8 +115,14 @@ def main():
             game_count=args.game_count,
             start_time=start_time,
             match_workers=args.match_workers,
+            stop_event=stop_event,
+            fresh=args.fresh_scrape,
         )
         logger.info(f"Stage 1 finished in {perf_counter() - t0:.1f}s ({len(df_world)} matches)")
+
+        if stop_event.is_set():
+            logger.info("Scraping interrupted gracefully; skipping analysis and training.")
+            return
 
         log_section(logger, "Stage 2: Analysis & Matrices")
         t1 = perf_counter()
@@ -129,7 +153,6 @@ def main():
 
     finally:
         logger.info(f"Pipeline finished in {perf_counter() - t_pipeline_start:.1f}s")
-        os._exit(0)
 
 
 if __name__ == "__main__":

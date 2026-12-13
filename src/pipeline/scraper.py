@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
+import threading
 from typing import Dict, List, Optional
 
 import pandas as pd
 
 from src.data_scrapping.dataset import Dataset
+from src.data_scrapping.scrape_state import ScrapeState, make_params_fingerprint
 from src.utils.data_helper import load_scrapped_data
 from src.utils.logger_config import get_logger
 from src.utils.constants import DATASETS_FOLDER, ELOS, SAVE_AFTER_ITERATION, REGIONS
@@ -20,6 +22,8 @@ def get_regional_data_from_api_threaded(
     game_count: int = 100,
     start_time: Optional[int] = None,
     match_workers: int = 4,
+    stop_event: Optional[threading.Event] = None,
+    fresh: bool = False,
 ) -> pd.DataFrame:
     """Return regional data as a DataFrame.
 
@@ -29,12 +33,22 @@ def get_regional_data_from_api_threaded(
     region_logger = get_logger(region, f"data_scrapping_{region.lower()}.log")
     region_logger.info(f"Starting region {region}")
 
+    region_save_dir = os.path.join(DATASETS_FOLDER, short_name)
+    os.makedirs(region_save_dir, exist_ok=True)
+    state_path = os.path.join(region_save_dir, ".scrape_state.json")
+    scrape_state = ScrapeState(
+        state_path,
+        make_params_fingerprint(patches, start_time, game_count),
+        fresh=fresh,
+    )
+
     regional_dataframes: List[pd.DataFrame] = []
     shared_seen_ids = set()
 
     for elo, player_count in ELOS.items():
-        region_save_dir = os.path.join(DATASETS_FOLDER, short_name)
-        os.makedirs(region_save_dir, exist_ok=True)
+        if stop_event is not None and stop_event.is_set():
+            region_logger.info(f"Stop requested; skipping remaining ELOs for {region}")
+            break
 
         region_logger.info(f"Started scrapping {region}-{elo}")
 
@@ -51,6 +65,18 @@ def get_regional_data_from_api_threaded(
                     f"No cached data for {region}-{elo} and --no-scrape set; skipping."
                 )
                 continue
+        elif not fresh and scrape_state.is_elo_completed(elo):
+            region_logger.info(
+                f"ELO {region}-{elo} already completed in scrape state; loading cached data."
+            )
+            df_region, data_scrapped = load_scrapped_data(
+                region_save_dir, short_name, elo
+            )
+            if not data_scrapped:
+                region_logger.warning(
+                    f"Completed ELO {region}-{elo} has no cached JSON files; skipping."
+                )
+                continue
         else:
             dataset = Dataset(
                 region=region,
@@ -62,6 +88,9 @@ def get_regional_data_from_api_threaded(
                 patches=patches,
                 start_time=start_time,
                 match_workers=match_workers,
+                stop_event=stop_event,
+                scrape_state=scrape_state,
+                fresh=fresh,
             )
 
             matches = dataset.extract_match_data(
@@ -90,6 +119,8 @@ def scrape_world_data(
     game_count: int = 100,
     start_time: Optional[int] = None,
     match_workers: int = 4,
+    stop_event: Optional[threading.Event] = None,
+    fresh: bool = False,
 ) -> pd.DataFrame:
     """Scrape or load datasets for all regions and return a DataFrame.
 
@@ -116,6 +147,8 @@ def scrape_world_data(
                 game_count,
                 start_time,
                 match_workers,
+                stop_event,
+                fresh,
             ): region
             for region, short_name in regions.items()
         }
