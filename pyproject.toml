@@ -116,7 +116,18 @@ dependencies = [
 ]
 
 [project.scripts]
-lol-draft-prediction = "lol_draft_prediction:main"
+lol-draft-prediction = "lol_draft_prediction.cli:help_cmd"
+scrap = "lol_draft_prediction.cli:scrap_cmd"
+analyze = "lol_draft_prediction.cli:analyze_cmd"
+train = "lol_draft_prediction.cli:train_cmd"
+pipeline = "lol_draft_prediction.cli:pipeline_cmd"
+backend = "lol_draft_prediction.cli:backend_cmd"
+frontend = "lol_draft_prediction.cli:frontend_cmd"
+dev = "lol_draft_prediction.cli:dev_cmd"
+test = "lol_draft_prediction.cli:test_cmd"
+lint = "lol_draft_prediction.cli:lint_cmd"
+clean = "lol_draft_prediction.cli:clean_cmd"
+upload-hf = "lol_draft_prediction.cli:upload_hf_cmd"
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
