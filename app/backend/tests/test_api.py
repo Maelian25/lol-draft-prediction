@@ -37,6 +37,25 @@ def test_health_models_champions_and_predict():
             "splash_url",
         }.issubset(first_champ.keys())
         assert {"attack", "defense", "magic", "difficulty"}.issubset(first_champ["info"].keys())
+        assert {
+            "hp",
+            "hpperlevel",
+            "armor",
+            "armorperlevel",
+            "spellblock",
+            "spellblockperlevel",
+            "attackspeed",
+            "attackspeedperlevel",
+            "attackdamage",
+            "attackrange",
+            "movespeed",
+        }.issubset(first_champ["stats"].keys())
+
+        # Champions Meta Telemetry
+        meta_resp = client.get("/champions/meta?region=ALL")
+        assert meta_resp.status_code == 200
+        meta_data = meta_resp.json()
+        assert {"region", "available_regions", "total_matches", "champions"}.issubset(meta_data.keys())
 
         # Predict with partial draft (auto-padded to 5)
         payload = {

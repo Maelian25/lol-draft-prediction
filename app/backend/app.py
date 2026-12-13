@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 import torch
 
 from app.backend.src import predictor
+from src.utils.champion_meta_stats import get_champions_meta_stats
 from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
 
@@ -140,6 +141,16 @@ def champions_list(locale: str = "en_US"):
     except Exception as e:
         logger.error(f"Failed to load champions list: {e}", exc_info=True)
         raise HTTPException(status_code=503, detail="Unable to load champions data")
+
+
+@fastapi_app.get("/champions/meta")
+def champions_meta(region: str = "ALL"):
+    """Retrieve aggregated Challenger draft & winrate telemetry per champion."""
+    try:
+        return get_champions_meta_stats(region=region)
+    except Exception as e:
+        logger.error(f"Failed to compute champions meta stats: {e}", exc_info=True)
+        raise HTTPException(status_code=503, detail="Unable to compute meta stats")
 
 
 @fastapi_app.post("/predict")
