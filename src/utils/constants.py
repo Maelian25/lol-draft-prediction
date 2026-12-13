@@ -1,6 +1,6 @@
 # GENERAL CONSTANTS
 ROLE_MAP = {"TOP": 1, "JUNGLE": 2, "MIDDLE": 3, "BOTTOM": 4, "SUPPORT": 5}
-SAVE_AFTER_ITERATION = 1000
+SAVE_AFTER_ITERATION = 100
 REGIONS = dict({"EUROPE": "EU", "KOREA": "KR", "AMERICA": "US"})
 ELOS = dict({"challenger": 300, "grandmaster": 700, "master": 2000})
 

@@ -2,8 +2,9 @@ from collections import deque
 import json
 import os
 import threading
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
+import uuid
 import requests
 import time
 import logging
@@ -153,18 +154,26 @@ def riot_request(url, max_retries=5):
     return None
 
 
-def save_json_to_dir(data, dir, region, idx, elo):
+def save_json_to_dir(
+    data: Any, dir: str, region: str, idx: int, elo: str
+) -> Optional[str]:
     """Save a json scrapped into a directory proper to elo and region"""
     try:
-        os.makedirs(dir, exist_ok=True)
-        os.makedirs(os.path.join(dir, region), exist_ok=True)
+        region_dir = os.path.join(dir, region)
+        os.makedirs(region_dir, exist_ok=True)
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"{dir}/{region}/{region}_{elo}_picks_bans_{timestamp}.json"
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        suffix = uuid.uuid4().hex[:4]
+        filename = os.path.join(
+            region_dir, f"{region}_{elo}_picks_bans_{timestamp}_{suffix}.json"
+        )
+        tmp_filename = f"{filename}.tmp"
 
-        with open(filename, "w", encoding="utf-8") as f:
+        with open(tmp_filename, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_filename, filename)
         logger.info(f"Saved {len(data)} matches to {filename} (total={idx})")
+        return filename
     except IOError as e:
         logger.error(f"Failed to write in file : {e}")
         return None

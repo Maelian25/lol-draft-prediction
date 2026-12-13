@@ -125,4 +125,4 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["app/backend/tests"]
+testpaths = ["app/backend/tests", "tests"]
