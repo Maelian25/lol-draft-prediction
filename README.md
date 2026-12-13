@@ -1,170 +1,102 @@
-# League of Legends Draft Prediction Bot 🎮
-
-A machine learning project to predict optimal champion picks during the draft phase in League of Legends ranked games.
-
-![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
-![License](https://img.shields.io/badge/license-MIT-green.svg)
-![Status](https://img.shields.io/badge/status-in%20development-yellow.svg)
-
 # League of Legends Draft Prediction
 
-League of Legends Draft Prediction — a Python project for collecting,
-analyzing, and training models to predict champion picks and bans during
-the draft phase. The repository supports multi-region scraping, dataset
-analysis, preprocessing for PyTorch, and training two model types
-(Transformer and an MLP).
+A machine learning pipeline and web application to predict optimal champion picks, bans, and win probabilities during League of Legends Ranked SoloQ drafts.
 
-This README documents the repository layout, how to install
-dependencies, and how to run the pipeline from the command line
-(PowerShell examples included).
+The project collects high-ELO match data (Challenger, Grandmaster, Master across EU, KR, and US), computes champion synergy/counter matrices and draft states, trains two PyTorch architectures (**DraftTransformer** and **DraftMLP**), and serves live recommendations through a **FastAPI** backend and **React + Vite** frontend.
 
 ---
 
-## Overview
+## Project Layout
 
-This project gathers high-ELO match data, reconstructs draft states
-(picks and bans), analyzes champion statistics and synergies, and
-trains models to predict picks during a draft. It was originally
-designed to work with Riot's APIs and includes utilities to handle
-rate limits, caching, and preprocessing for efficient training.
-
-The codebase now exposes a small CLI entrypoint (`main.py`) and a set
-of pipeline modules under `src/pipeline` to keep responsibilities
-separated and the main script concise.
-
-## Project layout (important files/folders)
-
-```
-main.py                       # CLI entrypoint (orchestrates pipeline)
+```text
+main.py                        # Classic CLI pipeline entrypoint
+pyproject.toml                 # Dependencies, pytest config, and [project.scripts] CLI commands
+documentation/                 # Detailed guides (CLI, scraping, Hugging Face, retraining)
 src/
-  pipeline/                   # scraping, analysis, training modules
-  ML_models/                   # model definitions (MLP, Transformer)
-  ML_training/                 # training utilities and trainer class
-  analysis/                    # dataset analysis helpers
-  data_scrapping/              # dataset extraction code and Dataset class
-  utils/                       # constants, logging, helpers
-data/                          # raw/cached datasets, checkpoints
-requirements.txt               # Python dependencies
-README.md                      # This file
+  lol_draft_prediction/cli.py  # Short CLI commands (scrap, analyze, train, dev, clean, ...)
+  pipeline/                    # Scraping, analysis, and training orchestration
+  data_scrapping/              # Riot API dataset extractor & atomic resume state
+  analysis/                    # EDA, champion stats, synergy/counter matrices
+  ML_models/                   # DraftTransformer, DraftMLP, Bradley-Terry models
+  ML_training/                 # Preprocessing, PyTorch datasets, and TrainerClass
+  utils/                       # Riot rate limiter, Data Dragon helper, HF Parquet sync
+app/
+  backend/                     # FastAPI inference API, tests, and HF model uploader
+  frontend/                    # React + TypeScript + Vite web interface
+tests/                         # Unit tests for resumable scraping, CLI, and HF datasets
+data/                          # Local datasets, matrices, representations, checkpoints
 ```
 
-## Installation (Windows PowerShell)
+---
 
-1. Create and activate a virtual environment:
+## Quickstart
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+### 1. Install dependencies (`uv`)
+
+```bash
+uv sync
+source .venv/bin/activate
 ```
 
-2. Install dependencies:
-   Make sure to modify requirements.txt according to the gpu you are using
+### 2. Configure environment variables
 
-```powershell
-pip install -r requirements.txt
+```bash
+cp .env.example .env
 ```
 
-3. (Optional) Quick import test to confirm modules are available:
+Set `RIOT_API_KEY` in `.env` for scraping (and optionally `HF_TOKEN` / `HF_DATASET_REPO` for Hugging Face sync).
 
-```powershell
-python -c "import src.pipeline; print('pipeline ok')"
+### 3. Run the web app
+
+```bash
+dev
 ```
 
-## CLI Usage (main.py)
+Opens FastAPI on `http://127.0.0.1:8000` and Vite on `http://localhost:5173` (`Ctrl+C` stops both cleanly).
 
-The `main.py` script is the recommended way to run the full
-pipeline. It supports the following options:
+---
 
-- `--no-scrape` : do not call external APIs — only use cached
-  datasets. Missing cached elos/regions will be skipped (warning).
-- `--no-train` : run scraping + analysis only; skip model training.
-- `--max-workers N` : set maximum number of threads for scraping.
-- `--rebuild` : force rebuild of preprocessed files before training.
-- `--model {transformer,mlp}` : choose which model to train. Default is
-  `transformer`.
+## Short CLI Commands
 
-Examples (PowerShell):
+Once `.venv` is activated (or prefixed with `uv run <cmd>`), you can run any workflow with a single command — or from VS Code via **`Cmd+Shift+P` → Tasks: Run Task**:
 
-```powershell
-# Run full pipeline (scrape -> analysis -> train transformer)
-python main.py
+| Command | Description |
+|---|---|
+| `lol-draft-prediction` | List all available commands |
+| `scrap` | Scrape Ranked SoloQ matches (resumable after `Ctrl+C`) |
+| `analyze` | Build synergy/counter matrices and `game_states` (local or `--from-hf`) |
+| `train` | Train `transformer`, `mlp`, or `both` (local or `--from-hf`) |
+| `pipeline` | Run scraping → analysis → training end-to-end |
+| `dev` / `backend` / `frontend` | Start FastAPI + React/Vite together or separately |
+| `upload-dataset` / `download-dataset` | Export/sync consolidated `.parquet` datasets with Hugging Face Datasets |
+| `upload-hf` | Upload trained `.pth` model weights to Hugging Face Hub |
+| `uv run test` / `lint` / `clean` | Run pytest suite, check `black`/`flake8`, or clean local data/checkpoints |
 
-# Use cached data only and train the MLP
-python main.py --no-scrape --model mlp
+### Common Examples
 
-# Run everything but skip training
-python main.py --no-train
+```bash
+# Scrape the latest 2 patches (resumable if interrupted)
+scrap --patches 16.23 16.24 --since 2026-11-18
 
-# Limit threads to 1 and force preprocessing rebuild
-python main.py --max-workers 1 --rebuild
+# Consolidate scraped JSONs into Parquet and upload to Hugging Face Datasets
+upload-dataset --patches 16.23 16.24
+
+# Train both models directly from Hugging Face Datasets
+train --from-hf --model both --rebuild
+
+# Run tests & linters
+uv run test -v
+lint
 ```
 
-Notes:
+---
 
-- If `--no-scrape` is used and no cached data exists for the requested
-  regions, the pipeline will fail with `RuntimeError: No data was
-successfully loaded or scraped.` — either provide cached files in
-  `data/datasets/` or run without `--no-scrape` to allow scraping.
-- Dataset and checkpoint folders are controlled by constants in
-  `src/utils/constants.py` (`DATASETS_FOLDER`, `MLP_CHECKPOINTS`,
-  `TRANSFORMER_CHECKPOINTS`).
+## Documentation
 
-## What each pipeline module does
+For detailed guides and options, see the [`documentation/`](documentation/README.md) folder:
 
-- `src/pipeline/scraper.py` : per-region threaded loading. It first
-  tries to load cached files (via `src.utils.data_helper.load_scrapped_data`),
-  and only calls the `Dataset.extract_match_data` API when needed
-  (unless `--no-scrape` is set).
-- `src/pipeline/analysis.py` : dataset-level EDA and analytics. It
-  computes game duration stats, patch distributions, pick/ban rates,
-  synergy matrices and champion embeddings, and builds `matches_states`
-  ready for preprocessing.
-- `src/pipeline/training.py` : calls `preprocess_and_save` and trains
-  the requested model. The Transformer is default; pass `--model mlp`
-  to train the MLP variant.
-
-## Logs and outputs
-
-- Logging is configured in `src/utils/logger_config.py`. Default logs
-  include `main_file.log` and module-specific logs under the `logs/`
-  folder.
-- Training runs and TensorBoard events are placed under `runs/`.
-  Model checkpoints are saved to the checkpoint folders inside
-  `data/` as defined by the constants.
-
-## Data format and draft order
-
-Matches are stored as JSON with keys like `match_id`, `game_version`,
-`game_duration`, `picks` and `bans`. Picks and bans include champion
-IDs, ordering and side. The code also supports reconstructing draft
-states if Timeline data is not available, but Timeline-based states are
-preferable.
-
-Draft order (standard ranked) is handled according to Riot's
-specifications (two ban phases and two pick phases). See
-`src/data_scrapping/dataset.py` for exact extraction details.
-
-## Troubleshooting
-
-- "No data was successfully loaded or scraped." — check that there are
-  cached files under `data/datasets/<region>/` or run without
-  `--no-scrape`.
-- Import errors — ensure the virtual environment is activated and
-  `requirements.txt` is installed.
-
-## Development suggestions
-
-- During development use `--max-workers 1` to make scraping and logs
-  easier to follow.
-- Consider adding `--only-analysis` or `--only-scrape` flags if you
-  want to run one stage at a time.
-
-## Run backend and frontend
-
-```powershell
-
-.venv/bin/uvicorn app.backend.app:fastapi_app --reload --port 800
-
-cd app/frontend && npm run dev
-
-```
+- [Quickstart & Index](documentation/README.md)
+- [CLI Commands & VS Code Tasks](documentation/CLI_AND_VSCODE.md)
+- [Scraping & Automatic Resume](documentation/SCRAPING_AND_RESUME.md)
+- [Parquet Datasets & Hugging Face Hub](documentation/HUGGINGFACE_DATASETS.md)
+- [New Patch Retraining & Web App Guide](documentation/RETRAINING_GUIDE.md)
