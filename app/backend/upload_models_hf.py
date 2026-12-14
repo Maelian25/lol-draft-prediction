@@ -30,9 +30,19 @@ def resolve_model_file(model_type: str, models_dir: str) -> Path | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Upload draft models to Hugging Face Hub")
-    parser.add_argument("--repo-id", required=True, help="HF repo id, e.g. user/lol-draft-models")
-    parser.add_argument("--models-dir", default="./app/backend/models", help="Local models folder")
+
+    repo_in_env = os.getenv("HF_MODEL_REPO")
+    parser = argparse.ArgumentParser(
+        description="Upload draft models to Hugging Face Hub"
+    )
+    parser.add_argument(
+        "--repo-id",
+        required=repo_in_env == None,
+        help="HF repo id, e.g. user/lol-draft-models",
+    )
+    parser.add_argument(
+        "--models-dir", default="./app/backend/models", help="Local models folder"
+    )
     parser.add_argument("--private", action="store_true", help="Create repo as private")
     args = parser.parse_args()
 
@@ -45,7 +55,12 @@ def main() -> None:
 
     token = os.getenv("HF_TOKEN")
     api = HfApi(token=token)
-    api.create_repo(repo_id=args.repo_id, repo_type="model", private=args.private, exist_ok=True)
+    api.create_repo(
+        repo_id=repo_in_env if repo_in_env != None else args.repo_id,
+        repo_type="model",
+        private=args.private,
+        exist_ok=True,
+    )
 
     for model_type in ("mlp", "transformer"):
         path = resolve_model_file(model_type, args.models_dir)
@@ -53,11 +68,13 @@ def main() -> None:
             print(f"[skip] No checkpoint found for {model_type}")
             continue
         target_name = f"{model_type}_model.pth"
-        print(f"Uploading {path} -> {args.repo_id}/{target_name} ...")
+        print(
+            f"Uploading {path} -> {repo_in_env if repo_in_env != None else args.repo_id}/{target_name} ..."
+        )
         api.upload_file(
             path_or_fileobj=str(path),
             path_in_repo=target_name,
-            repo_id=args.repo_id,
+            repo_id=repo_in_env if repo_in_env != None else args.repo_id,
             repo_type="model",
         )
         print(f"[done] Uploaded {target_name}")
