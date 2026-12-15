@@ -71,30 +71,48 @@ class DraftMLPModel(nn.Module):
         self.embed_size = embed_size
         self.step_embed_size = step_embed_size
         self.side_embed_size = step_embed_size
+        self.phase_embed_size = step_embed_size
         self.max_steps = max_steps
         self.dropout = dropout
 
         if mode == "learnable":
             self.__init_embeddings()
 
-            # 20 picks/bans + side_embedding + step_embedding + 3 synergy/counter stats
+            # ally/enemy picks & bans (sum+mean each = 8*E) + ally-enemy diff/prod (2*E) + cond + masks + stats
             input_dim = (
-                4 * self.team_size * embed_size + step_embed_size + self.side_embed_size + 3
+                10 * embed_size
+                + step_embed_size
+                + self.side_embed_size
+                + self.phase_embed_size
+                + 2 * num_roles
+                + 3
             )
 
         self.logger.info(f"Input dim using {mode} mode : {input_dim}")
 
         # Backbone (shared representation)
-        self.input_projection = nn.Linear(input_dim, hidden_dim)
+        self.input_projection = nn.Sequential(
+            nn.Dropout(0.2),
+            nn.Linear(input_dim, hidden_dim),
+            nn.LayerNorm(hidden_dim),
+            nn.GELU(),
+        )
         self.blocks = nn.ModuleList(
             [ResidualBlock(hidden_dim, dropout) for _ in range(num_res_blocks)]
         )
+        self.head_dropout = nn.Dropout(dropout)
 
         self.pick_head = head_mlp("pick", hidden_dim, num_champions + 1)
         self.ban_head = head_mlp("ban", hidden_dim, num_champions + 1)
 
         self.role_head = head_mlp("role", hidden_dim, num_roles)
-        self.wr_head = head_mlp("wr", hidden_dim, 1)
+        wr_stats_dim = 32
+        self.wr_stats_proj = nn.Sequential(
+            nn.Linear(3 + self.side_embed_size, wr_stats_dim),
+            nn.GELU(),
+        )
+        self.wr_dropout = nn.Dropout(max(dropout, 0.5))
+        self.wr_head = head_mlp("wr", hidden_dim + wr_stats_dim, 1)
 
         # Initialize weights sensibly
         self.__init_weights()
@@ -114,44 +132,68 @@ class DraftMLPModel(nn.Module):
         phase,
     ):
 
+        if X_static is not None and X_static.size(1) >= 4:
+            draft_stats = X_static[:, -4:-1].float()
+        else:
+            draft_stats = torch.zeros(
+                (bp.size(0), 3), dtype=torch.float32, device=bp.device
+            )
+
         if self.mode == "learnable":
-            bp_emb = self.champ_embedding(bp).flatten(1)
-            rp_emb = self.champ_embedding(rp).flatten(1)
-            bb_emb = self.champ_embedding(bb).flatten(1)
-            rb_emb = self.champ_embedding(rb).flatten(1)
+            is_blue = side == 1
+            ally_p = torch.where(is_blue, bp, rp)
+            enemy_p = torch.where(is_blue, rp, bp)
+            ally_b = torch.where(is_blue, bb, rb)
+            enemy_b = torch.where(is_blue, rb, bb)
+            ally_roles = torch.where(is_blue, b_role_mask, r_role_mask).float()
+            enemy_roles = torch.where(is_blue, r_role_mask, b_role_mask).float()
+
+            ap_emb = self._pool_group(ally_p)
+            ep_emb = self._pool_group(enemy_p)
+            ab_emb = self._pool_group(ally_b)
+            eb_emb = self._pool_group(enemy_b)
+            ap_mean = ap_emb[:, self.embed_size :]
+            ep_mean = ep_emb[:, self.embed_size :]
+            team_diff = ap_mean - ep_mean
+            team_prod = ap_mean * ep_mean
             step_emb = self.step_embedding(step.long())
             side_embed = self.side_embedding(side.squeeze(1))
-            if X_static is not None and X_static.size(1) >= 4:
-                draft_stats = X_static[:, -4:-1].float()
-            else:
-                draft_stats = torch.zeros(
-                    (bp.size(0), 3), dtype=bp_emb.dtype, device=bp_emb.device
-                )
+            phase_emb = self.phase_embedding(phase.long())
 
             X = torch.cat(
                 [
-                    bp_emb,
-                    rp_emb,
-                    bb_emb,
-                    rb_emb,
+                    ap_emb,
+                    ep_emb,
+                    ab_emb,
+                    eb_emb,
+                    team_diff,
+                    team_prod,
                     side_embed,
                     step_emb,
+                    phase_emb,
+                    ally_roles,
+                    enemy_roles,
                     draft_stats,
                 ],
                 dim=1,
             )
 
         else:
+            side_embed = torch.zeros(
+                (bp.size(0), self.side_embed_size), dtype=X_static.dtype, device=X_static.device
+            )
             X = X_static
 
         out = self.input_projection(X)
         for block in self.blocks:
             out = block(out)
 
-        pick_logits = self.pick_head(out)
-        ban_logits = self.ban_head(out)
-        role_logits = self.role_head(out)
-        winrate = self.wr_head(out)
+        head_in = self.head_dropout(out)
+        pick_logits = self.pick_head(head_in)
+        ban_logits = self.ban_head(head_in)
+        role_logits = self.role_head(head_in)
+        wr_stats = self.wr_stats_proj(torch.cat([draft_stats, side_embed], dim=1))
+        winrate = self.wr_head(self.wr_dropout(torch.cat([out.detach(), wr_stats], dim=1)))
 
         champ_logits = torch.where(phase.unsqueeze(1) == 1, pick_logits, ban_logits)
         champ_logits = self.__apply_mask(champ_logits, champ_mask)
@@ -187,6 +229,17 @@ class DraftMLPModel(nn.Module):
 
         self.step_embedding = nn.Embedding(self.max_steps, self.step_embed_size)
         self.side_embedding = nn.Embedding(2, self.side_embed_size)
+        self.phase_embedding = nn.Embedding(2, self.phase_embed_size)
+
+    def _pool_group(self, ids: torch.Tensor) -> torch.Tensor:
+        """Compute permutation-invariant sum and mean pooling over non-padding slots."""
+        emb = self.champ_embedding(ids)
+        valid = (ids != self.num_champions).unsqueeze(-1).float()
+        emb = emb * valid
+        sum_pool = emb.sum(dim=1)
+        counts = valid.sum(dim=1).clamp(min=1.0)
+        mean_pool = sum_pool / counts
+        return torch.cat([sum_pool, mean_pool], dim=1)
 
     def __apply_mask(self, logits: torch.Tensor, mask: torch.Tensor):
 

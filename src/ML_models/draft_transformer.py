@@ -39,8 +39,9 @@ class DraftTransformer(nn.Module):
         self.step_embedding = nn.Embedding(max_steps, d_model)
         self.side_embedding = nn.Embedding(2, d_model)
         self.phase_embedding = nn.Embedding(2, d_model)
+        self.roles_proj = nn.Linear(2 * num_roles, d_model)
 
-        self.cls_token = nn.Parameter(torch.randn(1, 1, d_model))
+        self.cls_token = nn.Parameter(torch.randn(1, 1, d_model) * 0.02)
 
         # Transformer
         encoder_layer = nn.TransformerEncoderLayer(
@@ -55,11 +56,15 @@ class DraftTransformer(nn.Module):
         self.transformer = nn.TransformerEncoder(
             encoder_layer, num_layers=num_layers, enable_nested_tensor=False
         )
+        self.final_norm = nn.LayerNorm(d_model)
+        self.head_dropout = nn.Dropout(dropout)
+        self.wr_dropout = nn.Dropout(max(dropout, 0.5))
 
-        # Projection for [blue_syn, red_syn, counter] static features
-        stats_dim = max(16, d_model // 4)
+        # Projection for [blue_syn, red_syn, counter] + side_emb
+        stats_dim = max(32, d_model // 4)
+        self.wr_side_emb = nn.Embedding(2, 16)
         self.stats_proj = nn.Sequential(
-            nn.Linear(3, stats_dim),
+            nn.Linear(3 + 16, stats_dim),
             nn.GELU(),
         )
 
@@ -85,36 +90,46 @@ class DraftTransformer(nn.Module):
     ):
         batch_size = blue_picks.size(0)
 
+        # Canonicalize to ally vs enemy perspective for active team
+        is_blue = side.view(-1, 1) == 1
+        ally_p = torch.where(is_blue, blue_picks, red_picks)
+        enemy_p = torch.where(is_blue, red_picks, blue_picks)
+        ally_b = torch.where(is_blue, blue_bans, red_bans)
+        enemy_b = torch.where(is_blue, red_bans, blue_bans)
+        ally_roles = torch.where(is_blue, b_role_mask, r_role_mask).float()
+        enemy_roles = torch.where(is_blue, r_role_mask, b_role_mask).float()
+
         # Champion sequence (Batch, 20)
-        input_ids = torch.cat([blue_picks, red_picks, blue_bans, red_bans], dim=1).long()
+        input_ids = torch.cat([ally_p, enemy_p, ally_b, enemy_b], dim=1).long()
         x = self.champ_embedding(input_ids)
 
         # Positional & Segment Embeddings
         positions = torch.arange(input_ids.size(1), device=input_ids.device).unsqueeze(0)
         x = x + self.pos_embedding(positions) + self.segment_embedding(self.segment_ids)
 
-        # Step, side, and phase conditioning
+        # Step, side, phase, and open-roles conditioning
         step_emb = self.step_embedding(step_idx.long().view(-1))
         side_emb = self.side_embedding(side.long().view(-1))
         phase_emb = self.phase_embedding(phase.long().view(-1))
+        roles_emb = self.roles_proj(torch.cat([ally_roles, enemy_roles], dim=1))
 
-        cond_emb = (step_emb + side_emb + phase_emb).unsqueeze(1)
+        cond_emb = (step_emb + side_emb + phase_emb + roles_emb).unsqueeze(1)
         x = x + step_emb.unsqueeze(1)
 
-        # CLS Token conditioned on step, side, and phase
+        # Sequence: [CLS, 20 champion slots]
         cls_tokens = self.cls_token.expand(batch_size, -1, -1) + cond_emb
         x = torch.cat((cls_tokens, x), dim=1)
 
-        # Padding mask: never mask CLS token (index 0), mask PAD champion slots
-        cls_pad = torch.zeros((batch_size, 1), dtype=torch.bool, device=input_ids.device)
+        # Padding mask: never mask CLS (0), mask PAD champion slots
+        prefix_pad = torch.zeros((batch_size, 1), dtype=torch.bool, device=input_ids.device)
         seq_pad = input_ids == self.pad_idx
-        src_key_padding_mask = torch.cat((cls_pad, seq_pad), dim=1)
+        src_key_padding_mask = torch.cat((prefix_pad, seq_pad), dim=1)
 
         # Transformer
         x_out = self.transformer(x, src_key_padding_mask=src_key_padding_mask)
 
-        # Preds from CLS token
-        context = x_out[:, 0, :]
+        # Preds from normalized CLS token
+        context = self.final_norm(x_out[:, 0, :])
 
         # Extract [blue_syn, red_syn, counter] from X_static[:, -4:-1]
         if X_static is not None and X_static.size(1) >= 4:
@@ -123,12 +138,16 @@ class DraftTransformer(nn.Module):
             draft_stats = torch.zeros(
                 (batch_size, 3), dtype=context.dtype, device=context.device
             )
-        stats_feat = self.stats_proj(draft_stats)
+        wr_side = self.wr_side_emb(side.long().view(-1))
+        stats_feat = self.stats_proj(torch.cat([draft_stats, wr_side], dim=1))
 
-        wr_pred = self.wr_head(torch.cat([context, stats_feat], dim=1))
-        pick_logits = self.pick_head(context)
-        ban_logits = self.ban_head(context)
-        role_logits = self.role_head(context)
+        wr_pred = self.wr_head(
+            self.wr_dropout(torch.cat([context.detach(), stats_feat], dim=1))
+        )
+        head_in = self.head_dropout(context)
+        pick_logits = self.pick_head(head_in)
+        ban_logits = self.ban_head(head_in)
+        role_logits = self.role_head(head_in)
 
         # Select pick or ban head per sample and mask unavailable choices
         champ_logits = torch.where(phase.view(-1, 1) == 1, pick_logits, ban_logits)
