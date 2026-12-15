@@ -110,8 +110,8 @@ def load_models(
         num_champions=num_champions,
         num_roles=5,
         mode="learnable",
-        embed_size=96,
-        hidden_dim=1024,
+        embed_size=128,
+        hidden_dim=512,
         num_res_blocks=4,
         dropout=0.4,
     )
@@ -142,11 +142,11 @@ def load_models(
     model_tr = DraftTransformer(
         num_champions=num_champions,
         num_roles=5,
-        dim_feedforward=1024,
+        dim_feedforward=768,
         nhead=8,
         d_model=256,
-        num_layers=5,
-        dropout=0.2,
+        num_layers=4,
+        dropout=0.25,
     )
     tr_loaded = False
     if tr_ckpt:

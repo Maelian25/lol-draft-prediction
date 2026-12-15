@@ -214,9 +214,9 @@ class TrainerClass:
                     self.scaler.update()
                     self.scheduler.step()
                     torch.cuda.synchronize() if self.device == "cuda" else None
-                    if self.model.__class__.__name__ == "DraftMLPModel":
-                        self.mtl_loss.log_vars.data[0].clamp_(max=-0.4)
-                        self.mtl_loss.log_vars.data[2].clamp_(min=0.25)
+                    if self.model.__class__.__name__ in ("DraftMLPModel", "DraftTransformer"):
+                        self.mtl_loss.log_vars.data[0].clamp_(min=-1.2, max=-0.3)
+                        self.mtl_loss.log_vars.data[2].clamp_(min=0.2, max=0.8)
 
                     batch_size = X.size(0)
 
@@ -333,11 +333,17 @@ class TrainerClass:
             "acc_c_1": 0.0,
             "acc_c_5": 0.0,
             "acc_c_10": 0.0,
+            "acc_p_1": 0.0,
+            "acc_p_5": 0.0,
+            "acc_p_10": 0.0,
+            "acc_b_10": 0.0,
             "acc_r": 0.0,
             "wr_mae": 0.0,
             "wr_mae_late": 0.0,
             "wr_acc_late": 0.0,
             "count_c": 0,
+            "count_p": 0,
+            "count_b": 0,
             "count_r": 0,
             "count_w": 0,
             "count_w_late": 0,
@@ -402,11 +408,29 @@ class TrainerClass:
                 val_metrics["loss"] += loss.item() * batch_size
                 val_metrics["count_c"] += batch_size
 
-                # Champ Accuracy
+                # Champ Accuracy (overall + split by pick vs ban)
                 acc_res = calculate_metrics(champ_logits, y_champ, k_list=[1, 5, 10])
                 val_metrics["acc_c_1"] += acc_res[1]
                 val_metrics["acc_c_5"] += acc_res[5]
                 val_metrics["acc_c_10"] += acc_res[10]
+
+                pick_phase = phase == 1
+                if pick_phase.any():
+                    p_res = calculate_metrics(
+                        champ_logits[pick_phase], y_champ[pick_phase], k_list=[1, 5, 10]
+                    )
+                    val_metrics["acc_p_1"] += p_res[1]
+                    val_metrics["acc_p_5"] += p_res[5]
+                    val_metrics["acc_p_10"] += p_res[10]
+                    val_metrics["count_p"] += int(pick_phase.sum().item())
+
+                ban_phase = phase == 0
+                if ban_phase.any():
+                    b_res = calculate_metrics(
+                        champ_logits[ban_phase], y_champ[ban_phase], k_list=[10]
+                    )
+                    val_metrics["acc_b_10"] += b_res[10]
+                    val_metrics["count_b"] += int(ban_phase.sum().item())
 
                 # Role Accuracy & Winrate Diff
                 if mask.any():
@@ -443,6 +467,10 @@ class TrainerClass:
             "acc_champ_top1": val_metrics["acc_c_1"] / val_metrics["count_c"],
             "acc_champ_top5": val_metrics["acc_c_5"] / val_metrics["count_c"],
             "acc_champ_top10": val_metrics["acc_c_10"] / val_metrics["count_c"],
+            "acc_pick_top1": val_metrics["acc_p_1"] / max(1, val_metrics["count_p"]),
+            "acc_pick_top5": val_metrics["acc_p_5"] / max(1, val_metrics["count_p"]),
+            "acc_pick_top10": val_metrics["acc_p_10"] / max(1, val_metrics["count_p"]),
+            "acc_ban_top10": val_metrics["acc_b_10"] / max(1, val_metrics["count_b"]),
             "acc_role": val_metrics["acc_r"] / max(1, val_metrics["count_r"]),
             "wr_mae": val_metrics["wr_mae"] / max(1, val_metrics["count_w"]),
             "wr_mae_late": val_metrics["wr_mae_late"]
@@ -460,6 +488,8 @@ class TrainerClass:
             f"Top1={avg_val['acc_champ_top1']:.2%} "
             f"Top5={avg_val['acc_champ_top5']:.2%} "
             f"Top10={avg_val['acc_champ_top10']:.2%} | "
+            f"Pick(1/5/10)={avg_val['acc_pick_top1']:.2%}/{avg_val['acc_pick_top5']:.2%}/{avg_val['acc_pick_top10']:.2%} "
+            f"Ban10={avg_val['acc_ban_top10']:.2%} | "
             f"Role={avg_val['acc_role']:.2%} | "
             f"WR_MAE={avg_val['wr_mae']:.4f} | "
             f"LateWR(step>=16): MAE={avg_val['wr_mae_late']:.4f} Acc={avg_val['wr_acc_late']:.2%}"
@@ -567,10 +597,28 @@ class TrainerClass:
         # Permute first 3 bans once ban phase 1 is finished (step >= 6)
         ban_ready = step_idx >= 6
         if ban_ready.any():
-            swap_b = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
-            if swap_b.any():
-                bb[swap_b, 0], bb[swap_b, 1] = bb[swap_b, 1].clone(), bb[swap_b, 0].clone()
-                rb[swap_b, 1], rb[swap_b, 2] = rb[swap_b, 2].clone(), rb[swap_b, 1].clone()
+            swap_b01 = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_b01.any():
+                bb[swap_b01, 0], bb[swap_b01, 1] = bb[swap_b01, 1].clone(), bb[swap_b01, 0].clone()
+            swap_b12 = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_b12.any():
+                bb[swap_b12, 1], bb[swap_b12, 2] = bb[swap_b12, 2].clone(), bb[swap_b12, 1].clone()
+            swap_r01 = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_r01.any():
+                rb[swap_r01, 0], rb[swap_r01, 1] = rb[swap_r01, 1].clone(), rb[swap_r01, 0].clone()
+            swap_r12 = ban_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_r12.any():
+                rb[swap_r12, 1], rb[swap_r12, 2] = rb[swap_r12, 2].clone(), rb[swap_r12, 1].clone()
+
+        # Permute phase-2 bans once finished (step >= 16)
+        ban2_ready = step_idx >= 16
+        if ban2_ready.any():
+            swap_b34 = ban2_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_b34.any():
+                bb[swap_b34, 3], bb[swap_b34, 4] = bb[swap_b34, 4].clone(), bb[swap_b34, 3].clone()
+            swap_r34 = ban2_ready & (torch.rand(batch_size, device=device) < 0.5)
+            if swap_r34.any():
+                rb[swap_r34, 3], rb[swap_r34, 4] = rb[swap_r34, 4].clone(), rb[swap_r34, 3].clone()
 
         # Swap symmetric double-pick pairs once both picks in the pair are locked
         r12_ready = (step_idx >= 9) & (torch.rand(batch_size, device=device) < 0.5)
