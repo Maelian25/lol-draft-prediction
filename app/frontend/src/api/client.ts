@@ -4,6 +4,7 @@ import type {
   ModelInfo,
   PredictionResponse,
 } from '../types/draft'
+import type { ModelsOverviewResponse } from '../types/models'
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api'
 
@@ -50,6 +51,10 @@ export function getHealth(): Promise<HealthResponse> {
 
 export function getModels(): Promise<ModelInfo[]> {
   return fetchJson<ModelInfo[]>('/models')
+}
+
+export function getModelsOverview(): Promise<ModelsOverviewResponse> {
+  return fetchJson<ModelsOverviewResponse>('/models/overview')
 }
 
 export function getChampions(locale: 'fr_FR' | 'en_US' = 'en_US'): Promise<ChampionsResponse> {

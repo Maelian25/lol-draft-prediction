@@ -1,4 +1,5 @@
 import { Check, Copy, Download, FastForward, Link2, Pause, Play, RotateCcw, Trophy, X } from 'lucide-react'
+import { motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import type { TranslationDict } from '../i18n/translations'
 import {
@@ -57,7 +58,6 @@ export function DraftSummaryModal({
     return () => window.clearTimeout(timer)
   }, [isReplaying, replayStep, maxStep])
 
-  // Compute displayed draft up to replayStep
   const displayed = useMemo(() => {
     if (winrateHistory.length === 0 || replayStep >= winrateHistory.length) {
       return {
@@ -67,11 +67,15 @@ export function DraftSummaryModal({
       }
     }
     const bluePicks = draft.bluePicks.map((p, i) => {
-      const seq = DRAFT_SEQUENCE.find((d) => d.side === 'blue' && d.phase === 'pick' && d.slotIndex === i)
+      const seq = DRAFT_SEQUENCE.find(
+        (d) => d.side === 'blue' && d.phase === 'pick' && d.slotIndex === i
+      )
       return seq && seq.step < replayStep ? p : { champion: null, role: null }
     })
     const redPicks = draft.redPicks.map((p, i) => {
-      const seq = DRAFT_SEQUENCE.find((d) => d.side === 'red' && d.phase === 'pick' && d.slotIndex === i)
+      const seq = DRAFT_SEQUENCE.find(
+        (d) => d.side === 'red' && d.phase === 'pick' && d.slotIndex === i
+      )
       return seq && seq.step < replayStep ? p : { champion: null, role: null }
     })
     return {
@@ -87,7 +91,8 @@ export function DraftSummaryModal({
   const winner = blueWr >= 0.5 ? t.blueTeam : t.redTeam
 
   const maxGames = seriesFormat === 'bo5' ? 5 : seriesFormat === 'bo3' ? 3 : 1
-  const canNextFearless = seriesFormat !== 'bo1' && seriesGameNumber < maxGames && draft.step >= 20
+  const canNextFearless =
+    seriesFormat !== 'bo1' && seriesGameNumber < maxGames && draft.step >= 20
 
   const buildMarkdownSummary = () => {
     const fmtPicks = (picks: DraftState['bluePicks']) =>
@@ -171,30 +176,49 @@ export function DraftSummaryModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="summary-modal" onClick={(e) => e.stopPropagation()}>
+    <motion.div
+      className="modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+    >
+      <motion.div
+        className="modal-card"
+        initial={{ opacity: 0, y: 16, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 12, scale: 0.97 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-head">
-          <div className="modal-title-wrap">
-            <Trophy size={18} className="gold-icon" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Trophy size={22} className="gold-txt" />
             <div>
-              <div className="brand-eyebrow">{t.postDraftAnalysis}</div>
               <h2>
                 {t.advantage} :{' '}
                 <span className={blueWr >= 0.5 ? 'blue-txt' : 'red-txt'}>{winner}</span>
               </h2>
+              <p className="modal-sub">{t.postDraftAnalysis}</p>
             </div>
           </div>
 
-          <button className="modal-close" onClick={onClose}>
-            <X size={16} />
+          <button
+            type="button"
+            className="btn btn-icon btn-ghost"
+            onClick={onClose}
+            aria-label={t.closeDrawer}
+          >
+            <X size={18} />
           </button>
         </div>
 
-        {/* Replay Scrubber */}
         {winrateHistory.length > 1 && (
           <div className="replay-bar">
             <button
-              className="btn btn-ghost"
+              type="button"
+              className="btn btn-sm"
               onClick={() => {
                 if (replayStep >= maxStep) setReplayStep(1)
                 setIsReplaying((v) => !v)
@@ -224,8 +248,9 @@ export function DraftSummaryModal({
           <span className="blue-txt">
             {(blueWr * 100).toFixed(1)}% {t.blueLabel}
           </span>
-          <div className="winrate-track lg">
-            <div className="winrate-fill-blue" style={{ width: `${blueWr * 100}%` }} />
+          <div className="wr-bar-track lg">
+            <div className="wr-bar-blue" style={{ width: `${blueWr * 100}%` }} />
+            <div className="wr-bar-mid" />
           </div>
           <span className="red-txt">
             {(redWr * 100).toFixed(1)}% {t.redLabel}
@@ -233,91 +258,78 @@ export function DraftSummaryModal({
         </div>
 
         <div className="summary-matchup">
-          <div className="summary-team blue">
-            <div className="summary-team-head">
-              <h3>{t.blueTeam}</h3>
-              <div className="summary-bans-strip">
-                {draft.blueBans.map((b, idx) => (
-                  <span key={idx} className="summary-ban-chip" title={b?.name ?? `Ban ${idx + 1}`}>
-                    {b ? <img src={b.image_url} alt={b.name} /> : '·'}
-                  </span>
-                ))}
+          {(
+            [
+              { key: 'blue', title: t.blueTeam, bans: draft.blueBans, picks: displayed.bluePicks },
+              { key: 'red', title: t.redTeam, bans: draft.redBans, picks: displayed.redPicks },
+            ] as const
+          ).map((team) => (
+            <div key={team.key} className="summary-team">
+              <div className="summary-team-head">
+                <h3 className={team.key === 'blue' ? 'blue-txt' : 'red-txt'}>
+                  {team.title}
+                </h3>
+                <div className="summary-bans-strip">
+                  {team.bans.map((b, idx) => (
+                    <span
+                      key={idx}
+                      className="summary-ban-chip"
+                      title={b?.name ?? `Ban ${idx + 1}`}
+                    >
+                      {b ? <img src={b.image_url} alt={b.name} /> : '·'}
+                    </span>
+                  ))}
+                </div>
               </div>
+              {team.picks.map((slot, i) => (
+                <div key={i} className="summary-pick-row">
+                  {slot.champion && (
+                    <div className="summary-row-splash" aria-hidden="true">
+                      <img src={slot.champion.splash_url} alt="" />
+                    </div>
+                  )}
+                  {slot.champion && (
+                    <img
+                      src={slot.champion.image_url}
+                      alt={slot.champion.name}
+                      className="summary-pick-avatar"
+                    />
+                  )}
+                  <span className="summary-pick-name">{slot.champion?.name ?? '—'}</span>
+                  {slot.role !== null && (
+                    <span className="summary-role-badge">
+                      <RoleIcon role={slot.role} size={11} />
+                      {ROLE_LABELS[slot.role]}
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
-            {displayed.bluePicks.map((slot, i) => (
-              <div key={i} className={`summary-pick-row ${slot.champion ? 'filled' : ''}`}>
-                {slot.champion && (
-                  <div className="summary-row-splash" aria-hidden="true">
-                    <img src={slot.champion.splash_url} alt="" />
-                  </div>
-                )}
-                {slot.champion && (
-                  <img src={slot.champion.image_url} alt={slot.champion.name} className="summary-pick-avatar" />
-                )}
-                <span className="summary-pick-name">{slot.champion?.name ?? '—'}</span>
-                {slot.role !== null && (
-                  <span className="summary-role-badge">
-                    <RoleIcon role={slot.role} size={11} />
-                    {ROLE_LABELS[slot.role]}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div className="summary-team red">
-            <div className="summary-team-head">
-              <h3>{t.redTeam}</h3>
-              <div className="summary-bans-strip">
-                {draft.redBans.map((b, idx) => (
-                  <span key={idx} className="summary-ban-chip" title={b?.name ?? `Ban ${idx + 1}`}>
-                    {b ? <img src={b.image_url} alt={b.name} /> : '·'}
-                  </span>
-                ))}
-              </div>
-            </div>
-            {displayed.redPicks.map((slot, i) => (
-              <div key={i} className={`summary-pick-row ${slot.champion ? 'filled' : ''}`}>
-                {slot.champion && (
-                  <div className="summary-row-splash" aria-hidden="true">
-                    <img src={slot.champion.splash_url} alt="" />
-                  </div>
-                )}
-                {slot.champion && (
-                  <img src={slot.champion.image_url} alt={slot.champion.name} className="summary-pick-avatar" />
-                )}
-                <span className="summary-pick-name">{slot.champion?.name ?? '—'}</span>
-                {slot.role !== null && (
-                  <span className="summary-role-badge">
-                    <RoleIcon role={slot.role} size={11} />
-                    {ROLE_LABELS[slot.role]}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+          ))}
         </div>
 
-        <WinrateChart points={displayed.timeline} t={t} height={140} />
+        <WinrateChart points={displayed.timeline} t={t} height={150} />
 
         <div className="modal-actions">
           <div className="modal-actions-left">
-            <button className="btn btn-ghost btn-md" onClick={handleCopyShareLink}>
+            <button type="button" className="btn" onClick={handleCopyShareLink}>
               {linkCopied ? <Check size={14} /> : <Link2 size={14} />}
               <span>{linkCopied ? t.copied : t.copyShareLink}</span>
             </button>
-            <button className="btn btn-ghost btn-md" onClick={handleCopy}>
+            <button type="button" className="btn" onClick={handleCopy}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
               <span>{copied ? t.copied : t.copyMarkdown}</span>
             </button>
-            <button className="btn btn-ghost btn-md" onClick={handleDownloadJson}>
+            <button type="button" className="btn" onClick={handleDownloadJson}>
               <Download size={14} />
               <span>{t.exportJson}</span>
             </button>
           </div>
+
           {canNextFearless ? (
             <button
-              className="btn btn-primary btn-md"
+              type="button"
+              className="btn btn-primary"
               onClick={() => {
                 onClose()
                 onNextFearlessGame()
@@ -328,7 +340,8 @@ export function DraftSummaryModal({
             </button>
           ) : (
             <button
-              className="btn btn-primary btn-md"
+              type="button"
+              className="btn btn-primary"
               onClick={() => {
                 onClose()
                 onReset()
@@ -339,7 +352,7 @@ export function DraftSummaryModal({
             </button>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }

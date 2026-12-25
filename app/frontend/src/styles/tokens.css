@@ -1,0 +1,123 @@
+/* ==========================================================================
+   DraftPilot Design Tokens — Tactical Broadcast Slate
+   Fonts: Barlow (UI) · Barlow Condensed (Scoreboard/Display) · JetBrains Mono
+   ========================================================================== */
+
+:root {
+  --font-display: 'Barlow Condensed', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Barlow', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing scale (strict 4px grid) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* Radii */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+
+  /* Layout chrome */
+  --nav-h: 58px;
+  --mobile-nav-h: 64px;
+  --max-w: 2400px;
+
+  /* Alabaster Daylight (:root / light) */
+  --bg: #f4f6f9;
+  --bg-subtle: #ebeff5;
+  --surface: #ffffff;
+  --surface-2: #f1f4f8;
+  --surface-3: #e6ebf2;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
+
+  --ink: #0f172a;
+  --ink-2: #475569;
+  --ink-3: #64748b;
+
+  --blue: #1d4ed8;
+  --blue-soft: rgba(29, 78, 216, 0.1);
+  --blue-border: rgba(29, 78, 216, 0.34);
+
+  --red: #be123c;
+  --red-soft: rgba(190, 18, 60, 0.1);
+  --red-border: rgba(190, 18, 60, 0.34);
+
+  --gold: #a16f14;
+  --gold-solid: #c58f24;
+  --gold-fg: #ffffff;
+  --gold-soft: rgba(197, 143, 36, 0.12);
+  --gold-border: rgba(161, 111, 20, 0.38);
+
+  --good: #059669;
+  --good-soft: rgba(5, 150, 105, 0.12);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.12);
+
+  --backdrop: rgba(15, 23, 42, 0.5);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 20px 44px -12px rgba(15, 23, 42, 0.22);
+
+  --scrim-blue: linear-gradient(90deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 55%, rgba(29, 78, 216, 0.14) 100%);
+  --scrim-red: linear-gradient(90deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 55%, rgba(190, 18, 60, 0.14) 100%);
+  --scrim-lock: linear-gradient(90deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.85) 62%, rgba(255, 255, 255, 0.5) 100%);
+
+  --chart-grid: rgba(15, 23, 42, 0.09);
+  --scrollbar: rgba(15, 23, 42, 0.18);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Dark Slate-Graphite (Default for dimmed Champ Select rooms) */
+[data-theme='dark'] {
+  --bg: #0c0f15;
+  --bg-subtle: #10141d;
+  --surface: #141923;
+  --surface-2: #1b2230;
+  --surface-3: #232c3d;
+  --border: rgba(226, 232, 240, 0.08);
+  --border-strong: rgba(226, 232, 240, 0.16);
+
+  --ink: #edf1f7;
+  --ink-2: #a0aec2;
+  --ink-3: #718099;
+
+  --blue: #58a6ff;
+  --blue-soft: rgba(88, 166, 255, 0.13);
+  --blue-border: rgba(88, 166, 255, 0.38);
+
+  --red: #f26480;
+  --red-soft: rgba(242, 100, 128, 0.13);
+  --red-border: rgba(242, 100, 128, 0.38);
+
+  --gold: #e0ad4c;
+  --gold-solid: #d9a441;
+  --gold-fg: #11151d;
+  --gold-soft: rgba(217, 164, 65, 0.14);
+  --gold-border: rgba(224, 173, 76, 0.42);
+
+  --good: #34d399;
+  --good-soft: rgba(52, 211, 153, 0.13);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+
+  --backdrop: rgba(6, 8, 13, 0.72);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 10px 28px -6px rgba(0, 0, 0, 0.48);
+  --shadow-lg: 0 24px 56px -12px rgba(0, 0, 0, 0.64);
+
+  --scrim-blue: linear-gradient(90deg, rgba(20, 25, 35, 0.96) 0%, rgba(20, 25, 35, 0.84) 55%, rgba(88, 166, 255, 0.16) 100%);
+  --scrim-red: linear-gradient(90deg, rgba(20, 25, 35, 0.96) 0%, rgba(20, 25, 35, 0.84) 55%, rgba(242, 100, 128, 0.16) 100%);
+  --scrim-lock: linear-gradient(90deg, rgba(20, 25, 35, 0.96) 0%, rgba(20, 25, 35, 0.82) 58%, rgba(20, 25, 35, 0.45) 100%);
+
+  --chart-grid: rgba(226, 232, 240, 0.08);
+  --scrollbar: rgba(226, 232, 240, 0.16);
+}

@@ -194,6 +194,8 @@ export interface SavedDraft {
   createdAt: string
   modelLabel: string
   blueWinrate: number
+  source?: 'live' | 'arena_ai' | 'arena_sim' | 'arena_friend'
+  result?: 'blue_win' | 'red_win' | 'even'
   draft: DraftState
   winrateHistory: WinratePoint[]
 }

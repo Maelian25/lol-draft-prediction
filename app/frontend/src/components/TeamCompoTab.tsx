@@ -139,7 +139,7 @@ export function TeamCompoTab({
                   y={lbl.y}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fill="var(--text-muted)"
+                  fill="var(--ink-3)"
                   fontSize="8"
                   fontWeight="700"
                 >
@@ -151,7 +151,7 @@ export function TeamCompoTab({
           {redPicks.length > 0 && (
             <polygon
               points={buildPolygon(redTags)}
-              fill="var(--red-dim)"
+              fill="var(--red-soft)"
               stroke="var(--red)"
               strokeWidth="1.6"
             />
@@ -159,7 +159,7 @@ export function TeamCompoTab({
           {bluePicks.length > 0 && (
             <polygon
               points={buildPolygon(blueTags)}
-              fill="var(--blue-dim)"
+              fill="var(--blue-soft)"
               stroke="var(--blue)"
               strokeWidth="1.6"
             />

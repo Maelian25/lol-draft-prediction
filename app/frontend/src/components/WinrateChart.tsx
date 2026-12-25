@@ -85,7 +85,14 @@ export function WinrateChart({ points, t, height = 136 }: WinrateChartProps) {
           strokeDasharray="4 4"
           strokeWidth="1"
         />
-        <text x={padX} y={midY - 4} fill="var(--text-muted)" fontSize="8" fontWeight="600">
+        <text
+          x={width - padX}
+          y={midY - 6}
+          textAnchor="end"
+          fill="var(--ink-3)"
+          fontSize="8.5"
+          fontWeight="600"
+        >
           50%
         </text>
 
@@ -95,7 +102,7 @@ export function WinrateChart({ points, t, height = 136 }: WinrateChartProps) {
             <path
               d={pathD}
               fill="none"
-              stroke="var(--chart-line)"
+              stroke="var(--blue)"
               strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -136,7 +143,7 @@ export function WinrateChart({ points, t, height = 136 }: WinrateChartProps) {
                 cy={c.y}
                 r={isHov ? 4.5 : 3.1}
                 fill={dotColor}
-                stroke="var(--bg-panel)"
+                stroke="var(--surface)"
                 strokeWidth="1.5"
               />
               <circle

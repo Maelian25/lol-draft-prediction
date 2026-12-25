@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 import torch
 
 from app.backend.src import predictor
+from app.backend.src.model_telemetry import get_models_overview
 from src.utils.champion_meta_stats import get_champions_meta_stats
 from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
@@ -125,6 +126,13 @@ def model_list():
     """Retrieve the list of available models with their metadata."""
     logger.debug(f"Models list requested. Available models: {list(model_metadata.values())}")
     return list(model_metadata.values())
+
+
+@fastapi_app.get("/models/overview")
+def models_overview():
+    """Retrieve detailed model telemetry, TensorBoard run curves, and dataset stats."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    return get_models_overview(model_instances, model_metadata, device)
 
 
 @fastapi_app.get("/champions")

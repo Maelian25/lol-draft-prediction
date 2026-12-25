@@ -85,3 +85,16 @@ def test_health_models_champions_and_predict():
         # Non-existent model -> 404
         bad_resp = client.post("/predict", json={**payload, "model_id": 99})
         assert bad_resp.status_code == 404
+
+
+def test_models_overview():
+    with TestClient(fastapi_app) as client:
+        resp = client.get("/models/overview")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert {"device", "generated_at", "models", "runs", "dataset"}.issubset(
+            data.keys()
+        )
+        assert {m["id"] for m in data["models"]} == {1, 2}
+        assert isinstance(data["runs"], list)
+        assert "available" in data["dataset"]
