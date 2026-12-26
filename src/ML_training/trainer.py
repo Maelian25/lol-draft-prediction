@@ -781,7 +781,6 @@ class TrainerClass:
         use_amp = self.device == "cuda"
         self.scaler = torch.GradScaler("cuda", enabled=use_amp)
 
-        self.loss_champ = nn.CrossEntropyLoss(label_smoothing=0.05)
         self.loss_role = nn.CrossEntropyLoss()
         self.loss_wr = nn.BCEWithLogitsLoss(reduction="none")
 

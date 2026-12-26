@@ -142,7 +142,7 @@ class DraftTransformer(nn.Module):
         stats_feat = self.stats_proj(torch.cat([draft_stats, wr_side], dim=1))
 
         wr_pred = self.wr_head(
-            self.wr_dropout(torch.cat([context.detach(), stats_feat], dim=1))
+            self.wr_dropout(torch.cat([context, stats_feat], dim=1))
         )
         head_in = self.head_dropout(context)
         pick_logits = self.pick_head(head_in)

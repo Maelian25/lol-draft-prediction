@@ -193,7 +193,7 @@ class DraftMLPModel(nn.Module):
         ban_logits = self.ban_head(head_in)
         role_logits = self.role_head(head_in)
         wr_stats = self.wr_stats_proj(torch.cat([draft_stats, side_embed], dim=1))
-        winrate = self.wr_head(self.wr_dropout(torch.cat([out.detach(), wr_stats], dim=1)))
+        winrate = self.wr_head(self.wr_dropout(torch.cat([out, wr_stats], dim=1)))
 
         champ_logits = torch.where(phase.unsqueeze(1) == 1, pick_logits, ban_logits)
         champ_logits = self.__apply_mask(champ_logits, champ_mask)

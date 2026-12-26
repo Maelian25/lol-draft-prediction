@@ -7,7 +7,7 @@ import re
 import pandas as pd
 import torch
 
-from app.backend.src.utils import download_model_from_hub
+from app.backend.src.utils import download_artifact_from_hub, download_model_from_hub
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_graph_net import DraftGraphNet
 from src.ML_models.draft_transformer import DraftTransformer
@@ -35,6 +35,10 @@ def _get_wr_ensemble() -> Optional[Dict[str, torch.Tensor]]:
     if _WR_ENSEMBLE_CACHE is not None:
         return _WR_ENSEMBLE_CACHE
     path = "./data/v3/wr_ensemble.pt"
+    if not os.path.exists(path):
+        downloaded = download_artifact_from_hub("wr_ensemble.pt", path)
+        if downloaded:
+            path = downloaded
     if os.path.exists(path):
         try:
             _WR_ENSEMBLE_CACHE = torch.load(path, map_location="cpu", weights_only=False)
