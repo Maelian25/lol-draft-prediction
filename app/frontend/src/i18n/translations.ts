@@ -68,6 +68,11 @@ export const TRANSLATIONS = {
     modelsCheckpoint: 'Checkpoint',
     modelsAllRuns: 'Historique des runs',
     modelsPickVsBan: 'Pick / Ban Top-10',
+    modelsTabCurves: 'Courbes & Runs',
+    modelsTabSpecs: 'Architecture & Hyperparamètres',
+    modelsTabDataset: 'Dataset',
+    modelsRuntimeTitle: 'Runtime & Checkpoints',
+    modelsActiveOnly: 'Actifs',
 
     // Account page
     accountTitle: 'Mon Compte',
@@ -369,6 +374,11 @@ export const TRANSLATIONS = {
     modelsCheckpoint: 'Checkpoint',
     modelsAllRuns: 'Run history',
     modelsPickVsBan: 'Pick / Ban Top-10',
+    modelsTabCurves: 'Curves & Runs',
+    modelsTabSpecs: 'Architecture & Hyperparams',
+    modelsTabDataset: 'Dataset',
+    modelsRuntimeTitle: 'Runtime & Checkpoints',
+    modelsActiveOnly: 'Active',
 
     // Account page
     accountTitle: 'My Account',

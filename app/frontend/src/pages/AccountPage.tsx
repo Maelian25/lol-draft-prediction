@@ -546,7 +546,7 @@ export function AccountPage() {
             <span className="ac-pref-label">{t.accountPrefModel}</span>
             {models.length > 0 ? (
               <div
-                className="seg-group ac-pref-segs"
+                className="seg-group ac-pref-models"
                 role="group"
                 aria-label={t.accountPrefModel}
               >
@@ -567,7 +567,7 @@ export function AccountPage() {
                           transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                         />
                       )}
-                      <span>{shortModelLabel(m.label)}</span>
+                      <span className="ac-pref-model-label">{shortModelLabel(m.label)}</span>
                     </button>
                   )
                 })}

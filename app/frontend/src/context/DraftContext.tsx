@@ -148,6 +148,8 @@ interface DraftContextValue {
   setCmdOpen: (v: boolean) => void
   activeSurface: 'live' | 'arena'
   setActiveSurface: (s: 'live' | 'arena') => void
+  arenaStarted: boolean
+  setArenaStarted: (v: boolean) => void
   toastMessage: string | null
 }
 
@@ -162,6 +164,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     readStorage(THEME_KEY, (r) => (r === 'light' ? 'light' : 'dark'), 'dark')
   )
   const [activeSurface, setActiveSurface] = useState<'live' | 'arena'>('live')
+  const [arenaStarted, setArenaStarted] = useState(false)
 
   const [champions, setChampions] = useState<Champion[]>([])
   const [championsMeta, setChampionsMeta] = useState<Record<string, ChampionMetaEntry>>({})
@@ -181,7 +184,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [compareMode, setCompareMode] = useState(false)
 
   const [mode, setModeState] = useState<DraftMode>('solo')
-  const [aiSimRunning, setAiSimRunning] = useState(true)
+  const [aiSimRunning, setAiSimRunning] = useState(false)
   const [aiDelayMs, setAiDelayMs] = useState<number>(1600)
   const [timerEnabled, setTimerEnabled] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(TURN_DURATION_SEC)
@@ -223,7 +226,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const setMode = useCallback((next: DraftMode) => {
     setModeState(next)
-    if (next === 'ai_vs_ai') setAiSimRunning(true)
+    if (next !== 'ai_vs_ai') setAiSimRunning(false)
   }, [])
 
   const toggleTheme = useCallback(() => {
@@ -342,7 +345,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const currentStep =
     draft.step < DRAFT_SEQUENCE.length ? DRAFT_SEQUENCE[draft.step] : null
-  const effectiveMode: DraftMode = activeSurface === 'live' ? 'solo' : mode
+  const arenaLive = activeSurface === 'arena' && arenaStarted
+  const effectiveMode: DraftMode = arenaLive ? mode : 'solo'
 
   const isAiTurn = useMemo(() => {
     if (!currentStep) return false
@@ -559,7 +563,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     handleAutoPick,
   ])
 
-  const activeTimer = activeSurface === 'arena' && timerEnabled
+  const activeTimer = arenaLive && timerEnabled
 
   useEffect(() => setSecondsLeft(TURN_DURATION_SEC), [draft.step, activeTimer, effectiveMode])
 
@@ -783,6 +787,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setCmdOpen,
     activeSurface,
     setActiveSurface,
+    arenaStarted,
+    setArenaStarted,
     toastMessage,
   }
 

@@ -1114,15 +1114,15 @@
 
 .md-hero-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: var(--sp-4);
 }
 
 .md-model-card {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
-  padding: var(--sp-5);
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   border-radius: var(--r-lg);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1139,13 +1139,46 @@
   gap: 8px;
 }
 
+.md-model-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--sp-2);
+}
+
 .md-model-name {
   font-family: var(--font-display);
-  font-size: 1.55rem;
+  font-size: 1.32rem;
   font-weight: 700;
   line-height: 1.05;
   color: var(--ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.md-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.md-kv-key {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.md-kv-table td.val.muted {
+  color: var(--ink-3);
 }
 
 .md-model-run {
@@ -1860,6 +1893,25 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
+}
+
+.ac-pref-models {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 2px;
+}
+
+.ac-pref-models .seg-btn {
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.ac-pref-model-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ==========================================================================

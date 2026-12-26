@@ -15,6 +15,7 @@ export type CurveMetricKey =
 export interface MetricOption {
   key: CurveMetricKey
   label: string
+  hint?: string
   isPercent: boolean
   higherIsBetter: boolean
 }
@@ -160,9 +161,19 @@ export function ModelsCurvesPanel({
         <div>
           <h2 className="pg-section-title">{t.modelsCurvesTitle}</h2>
           <p className="pg-section-sub">
-            {sortedRuns.length > 0
-              ? `${sortedRuns.length} runs · ${lang === 'fr' ? 'survole la courbe pour inspecter chaque epoch' : 'hover chart to inspect each epoch'}`
-              : t.modelsNoRuns}
+            {activeMetricDef.hint
+              ? `${activeMetricDef.hint} · ${
+                  activeMetricDef.higherIsBetter
+                    ? lang === 'fr'
+                      ? 'plus haut = mieux'
+                      : 'higher is better'
+                    : lang === 'fr'
+                      ? 'plus bas = mieux'
+                      : 'lower is better'
+                }`
+              : sortedRuns.length > 0
+                ? `${sortedRuns.length} runs · ${lang === 'fr' ? 'survole la courbe pour inspecter chaque epoch' : 'hover chart to inspect each epoch'}`
+                : t.modelsNoRuns}
           </p>
         </div>
 
@@ -203,6 +214,15 @@ export function ModelsCurvesPanel({
               const isOn = visibleRuns.includes(run.run_name)
               const color = runColorMap.get(run.run_name) ?? 'var(--blue)'
               const isActiveRun = activeRunSet.has(run.run_name)
+              const vals = run.curve
+                .map((p) => p[metric as keyof TrainingPoint])
+                .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+              const bestVal =
+                vals.length > 0
+                  ? activeMetricDef.higherIsBetter
+                    ? Math.max(...vals)
+                    : Math.min(...vals)
+                  : null
               return (
                 <button
                   key={run.run_name}
@@ -216,6 +236,11 @@ export function ModelsCurvesPanel({
                     style={{ background: isOn ? color : 'var(--ink-3)', opacity: isOn ? 1 : 0.45 }}
                   />
                   <span>{shortRunName(run.run_name)}</span>
+                  {bestVal !== null && (
+                    <span className="muted-txt" style={{ fontSize: '0.68rem' }}>
+                      {activeMetricDef.isPercent ? formatPct(bestVal, 1) : formatLoss(bestVal)}
+                    </span>
+                  )}
                   {isActiveRun && (
                     <span className="gold-txt" style={{ fontWeight: 700 }}>
                       ★
@@ -246,6 +271,7 @@ export function ModelsCurvesPanel({
                       y2={tk.y}
                       stroke="var(--chart-grid)"
                       strokeWidth="1"
+                      strokeDasharray="3 3"
                     />
                     <text
                       x={chartGeom.padL - 8}

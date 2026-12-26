@@ -13,7 +13,7 @@ import {
   Swords,
   Users,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { DraftBoard } from '../components/draft/DraftBoard'
 import { useDraft } from '../context/DraftContext'
 import type { DraftMode, SeriesFormat } from '../types/draft'
@@ -92,10 +92,13 @@ export function ArenaPage() {
     draft,
     currentStep,
     handleReset,
+    arenaStarted,
+    setArenaStarted,
   } = useDraft()
 
-  const [started, setStarted] = useState(false)
   const [friendPreviewOpen, setFriendPreviewOpen] = useState(false)
+
+  useEffect(() => () => setArenaStarted(false), [setArenaStarted])
 
   const modeCards: {
     id: DraftMode
@@ -115,13 +118,13 @@ export function ArenaPage() {
   const handleLaunch = (fresh: boolean) => {
     if (fresh && draft.step > 0) handleReset()
     if (mode === 'ai_vs_ai') setAiSimRunning(true)
-    setStarted(true)
+    setArenaStarted(true)
   }
 
   return (
     <div className="page-frame compact-top arena-shell">
       <AnimatePresence mode="wait">
-        {!started ? (
+        {!arenaStarted ? (
           <motion.div
             key="arena-setup"
             className="arena-setup"
@@ -313,7 +316,7 @@ export function ArenaPage() {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setStarted(false)}
+                  onClick={() => setArenaStarted(false)}
                 >
                   <ArrowLeft size={14} />
                   <span>{t.arenaBackSetup}</span>

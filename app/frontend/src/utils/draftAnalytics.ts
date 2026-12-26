@@ -578,6 +578,7 @@ export function shortModelLabel(label: string): string {
   if (lower.includes('graph')) return 'GraphNet'
   if (lower.includes('transformer')) return 'Transformer'
   if (lower.includes('mlp')) return 'MLP'
+  if (lower.includes('oracle') || lower.includes('role expert')) return 'Oracle'
   return label
 }
 
