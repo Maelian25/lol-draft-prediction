@@ -14,6 +14,8 @@ from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.utils import expand_mask
 from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
 from src.utils.logger_config import get_logger
+from src.v3.inference import predict_v3
+from src.v3.model import DraftV3Net
 
 # Initialize module logger
 logger = get_logger("Predictor", "predictor.log", consolidated_file="draft_api.log")
@@ -22,7 +24,24 @@ TRAINING_CHECKPOINT_DIRS = {
     "mlp": ("data/MLP_checkpoints", "mlp"),
     "transformer": ("data/TRANSFORMER_checkpoints", "transformer"),
     "graphnet": ("data/GRAPHNET_checkpoints", "best_model"),
+    "v3": ("data/V3_checkpoints", "best_v3"),
 }
+
+_WR_ENSEMBLE_CACHE: Optional[Dict[str, torch.Tensor]] = None
+
+
+def _get_wr_ensemble() -> Optional[Dict[str, torch.Tensor]]:
+    global _WR_ENSEMBLE_CACHE
+    if _WR_ENSEMBLE_CACHE is not None:
+        return _WR_ENSEMBLE_CACHE
+    path = "./data/v3/wr_ensemble.pt"
+    if os.path.exists(path):
+        try:
+            _WR_ENSEMBLE_CACHE = torch.load(path, map_location="cpu", weights_only=False)
+            logger.info("Loaded leak-free v3 WR ensemble from %s", path)
+        except Exception as err:
+            logger.warning("Failed to load v3 WR ensemble: %s", err)
+    return _WR_ENSEMBLE_CACHE
 
 
 def get_best_checkpoint(folder: str, prefix: str) -> Optional[str]:
@@ -213,6 +232,52 @@ def load_models(
             "weights_source": gn_source if gn_loaded else "untrained_fallback",
         }
     logger.info("DraftGraphNet model ready and registered under id 3")
+
+    # 4: DraftV3Net (Zero-scratch Role-Slot Set Transformer + leak-free LOO WR ensemble)
+    v3_ckpt, v3_source = get_checkpoint("v3", "./app/backend/models")
+    v3_arch: Dict[str, Any] = {}
+    if v3_ckpt:
+        try:
+            raw_v3 = torch.load(v3_ckpt, map_location="cpu", weights_only=False)
+            if isinstance(raw_v3, dict) and isinstance(raw_v3.get("architecture"), dict):
+                v3_arch = raw_v3["architecture"]
+        except Exception:
+            pass
+
+    model_v3 = DraftV3Net(
+        num_champions=int(v3_arch.get("num_champions", num_champions)),
+        static_dim=int(v3_arch.get("static_dim", 31)),
+        meta_dim=int(v3_arch.get("meta_dim", 11)),
+        num_patches=int(v3_arch.get("num_patches", 2)),
+        num_regions=int(v3_arch.get("num_regions", 3)),
+        num_tiers=int(v3_arch.get("num_tiers", 3)),
+        d_model=int(v3_arch.get("d_model", 256)),
+        n_heads=int(v3_arch.get("n_heads", 8)),
+        num_layers=int(v3_arch.get("num_layers", 4)),
+        ffn_dim=int(v3_arch.get("ffn_dim", 640)),
+        dropout=float(v3_arch.get("dropout", 0.20)),
+    )
+    v3_loaded = False
+    if v3_ckpt:
+        v3_loaded = _load_state_dict(model_v3, v3_ckpt, device)
+        if v3_loaded:
+            logger.info("DraftV3Net checkpoint loaded from %s (%s)", v3_ckpt, v3_source)
+    if not v3_loaded:
+        logger.warning("No DraftV3Net weights loaded; using initialized fallback weights.")
+
+    model_v3.to(device)
+    model_v3.eval()
+    models[4] = model_v3
+    if metadata_out is not None:
+        metadata_out[4] = {
+            "id": 4,
+            "key": "v3",
+            "name": "DraftV3Net",
+            "label": "Draft V3 (Zero-Scratch)",
+            "weights_loaded": v3_loaded,
+            "weights_source": v3_source if v3_loaded else "untrained_fallback",
+        }
+    logger.info("DraftV3Net model ready and registered under id 4")
 
     return models
 
@@ -435,10 +500,32 @@ def predict_with_model(
     model: torch.nn.Module,
     tensors: Dict[str, torch.Tensor],
     otp_penalty: float = 0.18,
+    wr_boost: float = 0.12,
+    target_role: Optional[int] = None,
+    blue_pick_roles: Optional[list[Optional[int]]] = None,
+    red_pick_roles: Optional[list[Optional[int]]] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Run inference with the given model and input tensors."""
     logger.debug("Running inference with model %s", model.__class__.__name__)
-    if isinstance(model, DraftGraphNet):
+    if isinstance(model, DraftV3Net):
+        device = str(tensors["bp"].device)
+        outputs = predict_v3(
+            model=model,
+            blue_picks=tensors["bp"].squeeze(0).tolist(),
+            red_picks=tensors["rp"].squeeze(0).tolist(),
+            blue_bans=tensors["bb"].squeeze(0).tolist(),
+            red_bans=tensors["rb"].squeeze(0).tolist(),
+            next_side=int(tensors["next_side"].squeeze().item()),
+            next_phase=int(tensors["next_phase"].squeeze().item()),
+            target_role=target_role,
+            blue_pick_roles=blue_pick_roles,
+            red_pick_roles=red_pick_roles,
+            otp_penalty=otp_penalty,
+            wr_boost=wr_boost,
+            wr_ensemble=_get_wr_ensemble(),
+            device=device,
+        )
+    elif isinstance(model, DraftGraphNet):
         outputs = model(
             tensors["X"],
             tensors["bp"],

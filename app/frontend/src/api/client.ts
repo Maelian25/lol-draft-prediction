@@ -22,6 +22,11 @@ export interface PredictPayload {
   current_red_bans: string[]
   blue_roles_available: number[]
   red_roles_available: number[]
+  blue_pick_roles?: (number | null)[]
+  red_pick_roles?: (number | null)[]
+  target_role?: number | null
+  otp_penalty?: number
+  wr_boost?: number
   step: number
   next_phase: number
   next_side: number

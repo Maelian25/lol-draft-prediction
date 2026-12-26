@@ -50,7 +50,7 @@ class DraftInput(BaseModel):
         next_side: Next side taking action (1=blue, 0=red)
     """
 
-    model_id: int = Field(default=2, ge=1)
+    model_id: int = Field(default=4, ge=1)
     current_blue_picks: list[str] = Field(default_factory=list)
     current_blue_bans: list[str] = Field(default_factory=list)
     current_red_picks: list[str] = Field(default_factory=list)
@@ -61,6 +61,11 @@ class DraftInput(BaseModel):
     red_roles_available: list[int] = Field(
         default_factory=lambda: [1, 1, 1, 1, 1], min_length=5, max_length=5
     )
+    blue_pick_roles: list[int | None] | None = None
+    red_pick_roles: list[int | None] | None = None
+    target_role: int | None = Field(default=None, ge=0, le=4)
+    otp_penalty: float = Field(default=0.18, ge=0.0, le=1.0)
+    wr_boost: float = Field(default=0.12, ge=0.0, le=1.0)
     step: int = Field(default=0, ge=0, le=19)
     next_phase: int = Field(default=0, ge=0, le=1)
     next_side: int = Field(default=1, ge=0, le=1)
@@ -196,7 +201,13 @@ async def predict_draft(data: DraftInput):
 
         try:
             champ_logits, role_logits, wr_logits = predictor.predict_with_model(
-                model, tensors
+                model,
+                tensors,
+                otp_penalty=data.otp_penalty,
+                wr_boost=data.wr_boost,
+                target_role=data.target_role,
+                blue_pick_roles=data.blue_pick_roles,
+                red_pick_roles=data.red_pick_roles,
             )
         except Exception as e:
             logger.error(f"Model prediction failed: {str(e)}", exc_info=True)
