@@ -4,7 +4,6 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronUp,
-  FastForward,
   LayoutList,
   Loader2,
   Lock,
@@ -12,7 +11,6 @@ import {
   Play,
   RotateCcw,
   Search,
-  Shield,
   Sparkles,
   Undo2,
   X,
@@ -23,13 +21,14 @@ import {
   DRAFT_SEQUENCE,
   ROLE_LABELS,
   type Champion,
-  type PredictionResponse,
   type RoleIndex,
   type Side,
 } from '../../types/draft'
-import { analyzeTeamProfile, getChampionCombatInfo, shortModelLabel } from '../../utils/draftAnalytics'
+import { analyzeTeamProfile } from '../../utils/draftAnalytics'
 import { RoleIcon } from '../RoleIcon'
+import { AdvisorRail } from './AdvisorRail'
 import { AnalysisDrawer } from './AnalysisDrawer'
+import { TeamColumn } from './TeamColumn'
 
 const ROLES_LIST: RoleIndex[] = [0, 1, 2, 3, 4]
 const CLASS_FILTERS = [
@@ -52,13 +51,6 @@ const TIMELINE_GROUPS = [
 const TIMER_RADIUS = 13.5
 const TIMER_CIRCUMFERENCE = 2 * Math.PI * TIMER_RADIUS
 const SPRING_LOCK = { type: 'spring', stiffness: 420, damping: 30 } as const
-
-function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: string } {
-  const info = getChampionCombatInfo(champ)
-  if (info.attack >= info.magic + 2) return { label: 'AD', cls: 'ad' }
-  if (info.magic >= info.attack + 2) return { label: 'AP', cls: 'ap' }
-  return { label: 'MIX', cls: 'mix' }
-}
 
 interface DraftBoardProps {
   variant: 'live' | 'arena'
@@ -298,336 +290,27 @@ export function DraftBoard({ variant }: DraftBoardProps) {
     return false
   }
 
-  const renderCompareColumn = (label: string, res: PredictionResponse) => {
-    const items: { champion: Champion; prob: number }[] = []
-    if (res.recommendations && res.recommendations.length > 0) {
-      for (const r of res.recommendations) {
-        if (usedChampionIds.has(r.champion_id)) continue
-        const c = championsById.get(r.champion_id)
-        if (!c) continue
-        items.push({ champion: c, prob: r.probability })
-        if (items.length === 4) break
-      }
-    }
-    return (
-      <div className="ai-compare-col">
-        <div className="ai-compare-col-title">{shortModelLabel(label)}</div>
-        {items.map((item, idx) => (
-          <button
-            key={item.champion.id}
-            type="button"
-            className={`ai-compare-item ${idx === 0 ? 'is-top1' : ''}`}
-            disabled={!currentStep || isAiTurn}
-            onClick={() => commitChampion(item.champion)}
-            onMouseEnter={() => setHoveredChampion(item.champion)}
-            onMouseLeave={() => setHoveredChampion(null)}
-          >
-            <img src={item.champion.image_url} alt={item.champion.name} />
-            <div className="ai-compare-info">
-              <span className="ai-compare-name">{item.champion.name}</span>
-              <span className="ai-compare-pct">
-                #{idx + 1} · {(item.prob * 100).toFixed(1)}%
-              </span>
-            </div>
-          </button>
-        ))}
-      </div>
-    )
-  }
-
   const renderTeamColumn = (side: Side) => {
     const isBlue = side === 'blue'
-    const picks = isBlue ? draft.bluePicks : draft.redPicks
-    const bans = isBlue ? draft.blueBans : draft.redBans
-    const profile = isBlue ? blueProfile : redProfile
-    const collapsed = isBlue ? blueCollapsed : redCollapsed
-    const toggleCollapsed = () =>
-      isBlue ? setBlueCollapsed((v) => !v) : setRedCollapsed((v) => !v)
-
-    const roleCounts = new Map<RoleIndex, number>()
-    for (const slot of picks) {
-      if (slot.champion && slot.role !== null) {
-        roleCounts.set(slot.role, (roleCounts.get(slot.role) ?? 0) + 1)
-      }
-    }
-
     return (
-      <section className={`team-col ${side} ${collapsed ? 'is-collapsed' : ''}`}>
-        <header className="team-col-header">
-          <button
-            type="button"
-            className="team-col-toggle"
-            onClick={toggleCollapsed}
-            aria-expanded={!collapsed}
-          >
-            <span className="team-col-title">
-              <span className={`team-dot ${side}`} />
-              <span>{isBlue ? t.blueTeam : t.redTeam}</span>
-            </span>
-            <span className="team-col-meta">
-              <span className="pill">
-                {teamIsAi(side) ? t.ai : t.manual}
-              </span>
-              <span className="team-count-tag">{profile.pickCount}/5</span>
-              <span className="team-collapse-icon">
-                {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-              </span>
-            </span>
-          </button>
-        </header>
-
-        <div className="team-col-body">
-          {/* 5 Picks */}
-          <div className="pick-list">
-            {picks.map((slot, idx) => {
-              const isSlotActive =
-                currentStep?.side === side &&
-                currentStep?.phase === 'pick' &&
-                currentStep?.slotIndex === idx
-              const champ = slot.champion
-              const showPreview = !champ && isSlotActive && !!previewChampion
-              const displayChamp = champ ?? (showPreview ? previewChampion : null)
-              const dmg = champ ? getDamageTag(champ) : null
-              const pickCode = `${isBlue ? 'B' : 'R'}${idx + 1}`
-
-              return (
-                <div
-                  key={`${side}-pick-${idx}`}
-                  className={`pick-slot ${isSlotActive ? `is-active ${side}` : ''} ${
-                    showPreview ? 'is-preview' : ''
-                  }`}
-                >
-                  {displayChamp && (
-                    <>
-                      <div className={`pick-slot-splash ${showPreview ? 'is-preview' : ''}`}>
-                        <img src={displayChamp.splash_url} alt="" />
-                      </div>
-                      <div className={`pick-slot-scrim ${side}`} />
-                    </>
-                  )}
-
-                  {champ ? (
-                    <motion.div
-                      key={champ.id}
-                      className="pick-slot-inner"
-                      initial={{ scale: 0.94, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={SPRING_LOCK}
-                    >
-                      <img
-                        src={champ.image_url}
-                        alt={champ.name}
-                        className="pick-avatar"
-                      />
-                      <div className="pick-info">
-                        <div className="pick-name-row">
-                          <span className="pick-name">{champ.name}</span>
-                        </div>
-                        <div className="pick-sub-row">
-                          <div className="role-popover-anchor">
-                            <button
-                              type="button"
-                              className={`role-pill-btn ${
-                                openRoleMenu?.side === side && openRoleMenu?.idx === idx
-                                  ? 'is-open'
-                                  : ''
-                              }`}
-                              onClick={() =>
-                                setOpenRoleMenu((cur) =>
-                                  cur?.side === side && cur?.idx === idx
-                                    ? null
-                                    : { side, idx }
-                                )
-                              }
-                              aria-label={`${champ.name} role`}
-                              aria-expanded={
-                                openRoleMenu?.side === side && openRoleMenu?.idx === idx
-                              }
-                            >
-                              <RoleIcon role={slot.role ?? (idx as RoleIndex)} size={11} />
-                              <span>{ROLE_LABELS[slot.role ?? (idx as RoleIndex)]}</span>
-                              <ChevronDown size={10} />
-                            </button>
-
-                            <AnimatePresence>
-                              {openRoleMenu?.side === side && openRoleMenu?.idx === idx && (
-                                <motion.div
-                                  className={`role-popover ${isBlue ? 'align-left' : 'align-right'}`}
-                                  initial={{ opacity: 0, y: 4, scale: 0.96 }}
-                                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                                  transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-                                  role="menu"
-                                >
-                                  {ROLES_LIST.map((r) => {
-                                    const current = (slot.role ?? idx) === r
-                                    const share =
-                                      championsMeta[String(champ.id)]?.role_distribution?.[r]
-                                    const pct =
-                                      share !== undefined && share >= 0.03
-                                        ? `${Math.round(share * 100)}%`
-                                        : null
-                                    const taken = (roleCounts.get(r) ?? 0) > 0 && !current
-                                    return (
-                                      <button
-                                        key={r}
-                                        type="button"
-                                        role="menuitem"
-                                        className={`role-popover-item ${
-                                          current ? `is-active ${side}` : ''
-                                        }`}
-                                        onClick={() => {
-                                          handleRoleChange(side, idx, r)
-                                          setOpenRoleMenu(null)
-                                        }}
-                                      >
-                                        <RoleIcon role={r} size={13} />
-                                        <span className="role-popover-label">
-                                          {ROLE_LABELS[r]}
-                                        </span>
-                                        {pct ? (
-                                          <span className="role-popover-pct">{pct}</span>
-                                        ) : taken ? (
-                                          <span className="role-popover-swap">⇄</span>
-                                        ) : null}
-                                      </button>
-                                    )
-                                  })}
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          </div>
-                          {dmg && (
-                            <span className={`dmg-badge ${dmg.cls}`}>{dmg.label}</span>
-                          )}
-                        </div>
-                      </div>
-                    </motion.div>
-                  ) : showPreview && previewChampion ? (
-                    <div className="pick-slot-inner">
-                      <img
-                        src={previewChampion.image_url}
-                        alt={previewChampion.name}
-                        className="pick-avatar is-preview"
-                      />
-                      <div className="pick-info">
-                        <span className="pick-name is-preview">{previewChampion.name}</span>
-                        <span className="pick-name is-empty">{t.selecting}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="pick-slot-inner">
-                      <div
-                        className={`pick-empty-code ${side} ${isSlotActive ? 'active' : ''}`}
-                      >
-                        {pickCode}
-                      </div>
-                      <span className="pick-name is-empty">
-                        {isSlotActive ? t.selecting : t.freeSlot}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-
-          {/* 5-Role Coverage Micro Row */}
-          <div className="role-coverage-strip" title={t.roleCoverage}>
-            {([0, 1, 2, 3, 4] as RoleIndex[]).map((r) => {
-              const cnt = roleCounts.get(r) ?? 0
-              const cls =
-                cnt > 1 ? 'is-dup' : cnt === 1 ? `is-filled ${side}` : ''
-              return (
-                <span
-                  key={r}
-                  className={`role-cov-item ${cls}`}
-                  title={`${ROLE_LABELS[r]} — ${
-                    cnt > 1 ? t.roleDuplicate : cnt === 1 ? t.roleAssigned : t.roleFree
-                  }`}
-                >
-                  <RoleIcon role={r} size={13} />
-                </span>
-              )
-            })}
-          </div>
-
-          {/* 5 Bans */}
-          <div className="ban-section">
-            <span className="ban-section-label">{t.bans}</span>
-            <div className="ban-row">
-              {bans.map((banChamp, idx) => {
-                const isBanActive =
-                  currentStep?.side === side &&
-                  currentStep?.phase === 'ban' &&
-                  currentStep?.slotIndex === idx
-                const showBanPreview = !banChamp && isBanActive && !!previewChampion
-
-                return (
-                  <div
-                    key={`${side}-ban-${idx}`}
-                    className={`ban-sq ${isBanActive ? `is-active ${side}` : ''} ${
-                      showBanPreview ? 'is-preview' : ''
-                    }`}
-                    title={banChamp ? `${t.bannedPrefix} ${banChamp.name}` : `${t.banLabel} ${idx + 1}`}
-                  >
-                    {banChamp ? (
-                      <motion.div
-                        key={banChamp.id}
-                        style={{ width: '100%', height: '100%', position: 'relative' }}
-                        initial={{ scale: 0.85, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={SPRING_LOCK}
-                      >
-                        <img src={banChamp.image_url} alt={banChamp.name} />
-                        <span className="ban-sq-slash" />
-                      </motion.div>
-                    ) : showBanPreview && previewChampion ? (
-                      <img src={previewChampion.image_url} alt={previewChampion.name} />
-                    ) : (
-                      <span className="ban-sq-num">{idx + 1}</span>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Compact AD / AP Balance & Tactical Alerts */}
-          {profile.pickCount > 0 && (
-            <div className="team-telemetry">
-              <div className="dmg-bar-head">
-                <span>
-                  {profile.physicalPct}% {t.adShort} · {profile.magicPct}% {t.apShort}
-                </span>
-                <span className="dmg-bar-front">
-                  <Shield size={11} />
-                  {profile.frontlineCount}
-                </span>
-              </div>
-              <div className="dmg-bar-track">
-                <div
-                  className="dmg-bar-ad"
-                  style={{ width: `${profile.physicalPct}%` }}
-                />
-                <div
-                  className="dmg-bar-ap"
-                  style={{ width: `${profile.magicPct}%` }}
-                />
-              </div>
-              {profile.alerts.length > 0 && (
-                <div className="team-alerts">
-                  {profile.alerts.map((al) => (
-                    <span key={al.id} className={`team-alert-pill ${al.tone}`}>
-                      {al.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
+      <TeamColumn
+        side={side}
+        picks={isBlue ? draft.bluePicks : draft.redPicks}
+        bans={isBlue ? draft.blueBans : draft.redBans}
+        profile={isBlue ? blueProfile : redProfile}
+        collapsed={isBlue ? blueCollapsed : redCollapsed}
+        onToggleCollapsed={() =>
+          isBlue ? setBlueCollapsed((v) => !v) : setRedCollapsed((v) => !v)
+        }
+        isAiControlled={teamIsAi(side)}
+        currentStep={currentStep}
+        previewChampion={previewChampion}
+        openRoleMenu={openRoleMenu}
+        setOpenRoleMenu={setOpenRoleMenu}
+        championsMeta={championsMeta}
+        onRoleChange={handleRoleChange}
+        t={t}
+      />
     )
   }
 
@@ -1089,166 +772,29 @@ export function DraftBoard({ variant }: DraftBoardProps) {
 
         {renderTeamColumn('red')}
 
-        {/* Sticky Top 5 AI Rail (becomes horizontal Top 5 strip below 1340px via CSS grid) */}
-        <aside className="ai-rail" aria-label={t.aiAdvisor}>
-          <div className="ai-rail-top-row">
-            <div className="ai-rail-head">
-              <div className="ai-rail-title-wrap">
-                <Sparkles size={15} className="gold-txt" />
-                <h2 className="ai-rail-title">
-                  {!currentStep
-                    ? t.aiAdvisor
-                    : currentStep.phase === 'ban'
-                      ? t.suggestedBans
-                      : t.suggestedPicks}
-                </h2>
-              </div>
-              {isPredicting && <Loader2 size={14} className="spin-icon muted-txt" />}
-            </div>
-
-            {models.length > 0 && (
-              <div
-                className="seg-group ai-model-switch"
-                role="tablist"
-                aria-label={t.arenaModelLabel}
-              >
-                {models.map((m) => {
-                  const active = m.id === selectedModelId
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`seg-btn ${active ? 'active' : ''}`}
-                      onClick={() => setSelectedModelId(m.id)}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="ai-model-switch"
-                          className="seg-pill-bg"
-                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                        />
-                      )}
-                      {shortModelLabel(m.label)}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
-          {!currentStep ? (
-            <div className="ai-rail-empty">{t.advisorDone}</div>
-          ) : showCompare && prediction && comparePrediction && activeModel && otherModel ? (
-            <div className="ai-compare-grid">
-              {renderCompareColumn(activeModel.label, prediction)}
-              {renderCompareColumn(otherModel.label, comparePrediction)}
-            </div>
-          ) : (
-            <div className="ai-rec-list">
-              <AnimatePresence mode="popLayout" initial={false}>
-                {top5Recommendations.map(({ champion, rank, prob }) => {
-                  const barPct = maxRecProb > 0 ? Math.max(8, (prob / maxRecProb) * 100) : 50
-                  return (
-                    <motion.button
-                      key={champion.id}
-                      layout
-                      type="button"
-                      className={`ai-rec-card ${rank === 1 ? 'is-top1' : ''}`}
-                      disabled={!currentStep || isAiTurn}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.96 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      onClick={() => commitChampion(champion)}
-                      onMouseEnter={() => setHoveredChampion(champion)}
-                      onMouseLeave={() => setHoveredChampion(null)}
-                    >
-                      <span className="ai-rec-rank">#{rank}</span>
-                      <img
-                        src={champion.image_url}
-                        alt={champion.name}
-                        className="ai-rec-avatar"
-                      />
-                      <div className="ai-rec-body">
-                        <div className="ai-rec-top-row">
-                          <span className="ai-rec-name">{champion.name}</span>
-                          {prob > 0 && (
-                            <span className="ai-rec-prob">
-                              {(prob * 100).toFixed(1)}%
-                            </span>
-                          )}
-                        </div>
-                        <div className="ai-rec-bar-track">
-                          <div
-                            className="ai-rec-bar-fill"
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        {currentStep.phase === 'pick' && (() => {
-                          const metaRole = championsMeta[String(champion.id)]?.primary_role
-                          const displayRole =
-                            metaRole !== null && metaRole !== undefined
-                              ? metaRole
-                              : rank === 1 && prediction
-                                ? prediction.top_roles
-                                : null
-                          if (displayRole === null) return null
-                          return (
-                            <span className="ai-rec-role-pill">
-                              <RoleIcon role={displayRole} size={10} />
-                              {ROLE_LABELS[displayRole]}
-                            </span>
-                          )
-                        })()}
-                      </div>
-                    </motion.button>
-                  )
-                })}
-              </AnimatePresence>
-            </div>
-          )}
-
-          {/* Role Probability Micro-bars on pick phases */}
-          {currentStep?.phase === 'pick' && prediction?.role_probabilities && (
-            <div className="ai-roles-box">
-              <span className="ai-roles-head">{t.predictedRole}</span>
-              <div className="ai-roles-list">
-                {([0, 1, 2, 3, 4] as RoleIndex[]).map((r) => {
-                  const pct = (prediction.role_probabilities[r] ?? 0) * 100
-                  const isTop = prediction.top_roles === r
-                  return (
-                    <div key={r} className={`ai-role-row ${isTop ? 'is-top' : ''}`}>
-                      <span className="ai-role-label">
-                        <RoleIcon role={r} size={11} />
-                        {ROLE_LABELS[r].slice(0, 3)}
-                      </span>
-                      <div className="ai-role-track">
-                        <div
-                          className={`ai-role-fill ${currentStep.side === 'red' ? 'red' : ''}`}
-                          style={{ width: `${Math.min(100, pct)}%` }}
-                        />
-                      </div>
-                      <span className="ai-role-pct">{pct.toFixed(0)}%</span>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {draft.step < 6 && !isAiTurn && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost ai-skip-bans-btn"
-              onClick={handleSkipBans}
-            >
-              <FastForward size={13} />
-              <span>{t.cmdSkipBans}</span>
-            </button>
-          )}
-        </aside>
+        <AdvisorRail
+          t={t}
+          currentStep={currentStep}
+          stepCount={draft.step}
+          isAiTurn={isAiTurn}
+          isPredicting={isPredicting}
+          models={models}
+          selectedModelId={selectedModelId}
+          onSelectModel={setSelectedModelId}
+          showCompare={showCompare}
+          prediction={prediction}
+          comparePrediction={comparePrediction}
+          activeModel={activeModel}
+          otherModel={otherModel}
+          top5Recommendations={top5Recommendations}
+          maxRecProb={maxRecProb}
+          usedChampionIds={usedChampionIds}
+          championsById={championsById}
+          championsMeta={championsMeta}
+          onCommitChampion={commitChampion}
+          onHoverChampion={setHoveredChampion}
+          onSkipBans={handleSkipBans}
+        />
       </div>
 
       {/* Floating Bottom Lock Bar */}
