@@ -61,13 +61,16 @@ upload-dataset --patches 16.23 16.24
 # 3. Build synergy/counter matrices & game_states
 analyze --patches 16.23 16.24 --no-plots --rebuild
 
-# 4. Train Transformer & MLP (CUDA, Apple Silicon MPS, or CPU auto-detected)
-train --patches 16.23 16.24 --model both --rebuild
+# 4. Train DraftGraphNet (recommended), Transformer, or MLP (CUDA, Apple Silicon MPS, or CPU)
+train --model graphnet --rebuild
+# or train all three architectures
+train --patches 16.23 16.24 --model all --rebuild
 ```
 
 *(You can also skip steps 1–2 on another machine and run `train --from-hf --model both --rebuild` directly from Hugging Face.)*
 
-At the end of training, the best validation checkpoints (evaluated with leakage-free `GroupShuffleSplit` on `match_id`) are automatically exported to:
+At the end of training, the best validation checkpoints (evaluated with leakage-free match-level split on `match_id`) are automatically exported to:
+- `app/backend/models/graphnet_model.pth` (DraftGraphNet — self-contained with Empirical-Bayes synergy/counter/role/anti-OTP buffers)
 - `app/backend/models/transformer_model.pth`
 - `app/backend/models/mlp_model.pth`
 

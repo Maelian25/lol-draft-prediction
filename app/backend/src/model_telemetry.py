@@ -94,6 +94,10 @@ def _read_checkpoint_info(ckpt_path: str) -> dict[str, Any]:
         "best_epoch": None,
         "best_val_metric": None,
         "mtl_loss_log_vars": None,
+        "architecture": None,
+        "hyperparameters": None,
+        "best_metrics": None,
+        "run_name": None,
     }
     try:
         info["checkpoint_size_mb"] = round(os.path.getsize(ckpt_path) / 1_000_000, 2)
@@ -107,6 +111,14 @@ def _read_checkpoint_info(ckpt_path: str) -> dict[str, Any]:
                 info["best_epoch"] = int(ck["epoch"]) + 1
             if "best_val_metric" in ck and ck["best_val_metric"] is not None:
                 info["best_val_metric"] = _round_opt(ck["best_val_metric"], 4)
+            if isinstance(ck.get("architecture"), dict):
+                info["architecture"] = ck["architecture"]
+            if isinstance(ck.get("hyperparameters"), dict):
+                info["hyperparameters"] = ck["hyperparameters"]
+            if isinstance(ck.get("best_metrics"), dict):
+                info["best_metrics"] = ck["best_metrics"]
+            if isinstance(ck.get("run_name"), str):
+                info["run_name"] = ck["run_name"]
             log_vars = ck.get("mtl_loss_log_vars")
             if log_vars is not None:
                 if hasattr(log_vars, "tolist"):
@@ -122,6 +134,8 @@ def _read_checkpoint_info(ckpt_path: str) -> dict[str, Any]:
 
 def _infer_run_family(run_name: str) -> str:
     lower = run_name.lower()
+    if "graphnet" in lower or "graph" in lower:
+        return "graphnet"
     if "transformer" in lower:
         return "transformer"
     if "mlp" in lower:
@@ -361,6 +375,18 @@ def _extract_architecture(
             "conditioning": "CLS + step/side/phase/roles",
         }
 
+    if model_key == "graphnet":
+        return {
+            "d_model": int(getattr(model, "d_model", 192)),
+            "n_heads": int(getattr(model, "n_heads", 6)),
+            "num_layers": int(getattr(model, "num_layers", 3)),
+            "dropout": float(getattr(model, "dropout_rate", 0.25)),
+            "static_dim": int(getattr(model, "static_dim", 49)),
+            "edge_types": 7,
+            "winrate_head": "end-to-end antisymmetric",
+            "pick_head": "role-gated prototype + pairwise syn/cnt",
+        }
+
     return {"num_champions": num_champions}
 
 
@@ -384,6 +410,17 @@ def _extract_hyperparameters(model_key: str) -> dict[str, Any]:
             "weight_decay": "1.5e-2",
             "scheduler": "CosineAnnealingLR",
             "label_smoothing": 0.05,
+        }
+    if model_key == "graphnet":
+        return {
+            "batch_size": 1024,
+            "optimizer": "AdamW",
+            "lr": "1e-3",
+            "weight_decay": "2e-2",
+            "scheduler": "Warmup + Cosine",
+            "label_smoothing": 0.05,
+            "noisy_ban_weight": 0.15,
+            "augmentation": "slot-shuffle + side-swap",
         }
     return {}
 
@@ -492,6 +529,11 @@ def get_models_overview(
         matched_run = _match_active_run(
             model_key, ckpt_info["best_val_metric"], raw_runs
         )
+        run_metrics = _extract_best_metrics(matched_run, ckpt_info["best_epoch"])
+        if isinstance(ckpt_info.get("best_metrics"), dict):
+            for k in run_metrics:
+                if run_metrics[k] is None and k in ckpt_info["best_metrics"]:
+                    run_metrics[k] = ckpt_info["best_metrics"][k]
 
         models_out.append(
             {
@@ -508,12 +550,16 @@ def get_models_overview(
                 "trainable_params": int(trainable_params),
                 "total_tensors_elements": int(total_tensors_elements),
                 "mtl_loss_log_vars": ckpt_info["mtl_loss_log_vars"],
-                "architecture": _extract_architecture(model_key, model, num_champions),
-                "hyperparameters": _extract_hyperparameters(model_key),
-                "best_metrics": _extract_best_metrics(
-                    matched_run, ckpt_info["best_epoch"]
+                "architecture": ckpt_info.get("architecture")
+                or _extract_architecture(model_key, model, num_champions),
+                "hyperparameters": ckpt_info.get("hyperparameters")
+                or _extract_hyperparameters(model_key),
+                "best_metrics": run_metrics,
+                "active_run": (
+                    matched_run["run_name"]
+                    if matched_run
+                    else ckpt_info.get("run_name")
                 ),
-                "active_run": matched_run["run_name"] if matched_run else None,
             }
         )
 

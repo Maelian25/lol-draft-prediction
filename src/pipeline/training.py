@@ -39,8 +39,14 @@ def run_training(
 ):
     """Prepare models and run training pipelines.
 
-    `model_choice` must be either 'transformer' or 'mlp'. Default is 'transformer'.
+    `model_choice` can be 'graphnet', 'transformer', or 'mlp'. Default is 'transformer'.
     """
+    if model_choice == "graphnet":
+        from src.ML_training.train_graph_net import train_graph_net
+
+        train_graph_net(rebuild_cache=rebuild)
+        return
+
     preprocess_and_save(matches_states, rebuild=rebuild)
     num_champions = get_num_champions()
     logger.info(f"Training {model_choice} with num_champions={num_champions}")

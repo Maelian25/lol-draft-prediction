@@ -65,9 +65,9 @@ function loadInitialLang(): Lang {
 function loadInitialModelId(): number {
   try {
     const raw = Number(localStorage.getItem(MODEL_KEY))
-    return Number.isFinite(raw) && raw >= 1 ? raw : 2
+    return Number.isFinite(raw) && raw >= 1 ? raw : 3
   } catch {
-    return 2
+    return 3
   }
 }
 

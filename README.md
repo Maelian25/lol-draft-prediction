@@ -2,7 +2,7 @@
 
 A machine learning pipeline and web application to predict optimal champion picks, bans, and win probabilities during League of Legends Ranked SoloQ drafts.
 
-The project collects high-ELO match data (Challenger, Grandmaster, Master across EU, KR, and US), computes champion synergy/counter matrices and draft states, trains two PyTorch architectures (**DraftTransformer** and **DraftMLP**), and serves live recommendations through a **FastAPI** backend and **React + Vite** frontend.
+The project collects high-ELO match data (Challenger, Grandmaster, Master across EU, KR, and US), computes champion synergy/counter matrices and draft states, trains three PyTorch architectures (**DraftGraphNet**, **DraftTransformer**, and **DraftMLP**), and serves live recommendations through a **FastAPI** backend and **React + Vite** 5-page frontend (`DraftPilot`).
 
 ---
 
@@ -17,8 +17,8 @@ src/
   pipeline/                    # Scraping, analysis, and training orchestration
   data_scrapping/              # Riot API dataset extractor & atomic resume state
   analysis/                    # EDA, champion stats, synergy/counter matrices
-  ML_models/                   # DraftTransformer, DraftMLP, Bradley-Terry models
-  ML_training/                 # Preprocessing, PyTorch datasets, and TrainerClass
+  ML_models/                   # DraftGraphNet (GNN), DraftTransformer, DraftMLP, Bradley-Terry
+  ML_training/                 # Cleaned graph_data, train_graph_net, datasets, and TrainerClass
   utils/                       # Riot rate limiter, Data Dragon helper, HF Parquet sync
 app/
   backend/                     # FastAPI inference API, tests, and HF model uploader
@@ -65,7 +65,7 @@ Once `.venv` is activated (or prefixed with `uv run <cmd>`), you can run any wor
 | `lol-draft-prediction` | List all available commands |
 | `scrap` | Scrape Ranked SoloQ matches (resumable after `Ctrl+C`) |
 | `analyze` | Build synergy/counter matrices and `game_states` (local or `--from-hf`) |
-| `train` | Train `transformer`, `mlp`, or `both` (local or `--from-hf`) |
+| `train` | Train `graphnet` (default), `transformer`, `mlp`, `both`, or `all` |
 | `pipeline` | Run scraping → analysis → training end-to-end |
 | `dev` / `backend` / `frontend` | Start FastAPI + React/Vite together or separately |
 | `upload-dataset` / `download-dataset` | Export/sync consolidated `.parquet` datasets with Hugging Face Datasets |

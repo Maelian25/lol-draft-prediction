@@ -9,6 +9,7 @@ import torch
 
 from app.backend.src.utils import download_model_from_hub
 from src.ML_models.draft_MLP import DraftMLPModel
+from src.ML_models.draft_graph_net import DraftGraphNet
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.utils import expand_mask
 from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
@@ -20,6 +21,7 @@ logger = get_logger("Predictor", "predictor.log", consolidated_file="draft_api.l
 TRAINING_CHECKPOINT_DIRS = {
     "mlp": ("data/MLP_checkpoints", "mlp"),
     "transformer": ("data/TRANSFORMER_checkpoints", "transformer"),
+    "graphnet": ("data/GRAPHNET_checkpoints", "best_model"),
 }
 
 
@@ -169,6 +171,48 @@ def load_models(
             "weights_source": tr_source if tr_loaded else "untrained_fallback",
         }
     logger.info("Transformer model ready and registered under id 2")
+
+    # 3: DraftGraphNet (Heterogeneous Pairwise Interaction GNN)
+    gn_ckpt, gn_source = get_checkpoint("graphnet", "./app/backend/models")
+    gn_arch: Dict[str, Any] = {}
+    if gn_ckpt:
+        try:
+            raw_ck = torch.load(gn_ckpt, map_location="cpu", weights_only=False)
+            if isinstance(raw_ck, dict) and isinstance(raw_ck.get("architecture"), dict):
+                gn_arch = raw_ck["architecture"]
+        except Exception:
+            pass
+
+    model_gn = DraftGraphNet(
+        num_champions=num_champions,
+        num_roles=5,
+        static_dim=int(gn_arch.get("static_dim", 49)),
+        d_model=int(gn_arch.get("d_model", 192)),
+        n_heads=int(gn_arch.get("n_heads", 6)),
+        num_layers=int(gn_arch.get("num_layers", 3)),
+        dropout=float(gn_arch.get("dropout", 0.25)),
+    )
+    gn_loaded = False
+    if gn_ckpt:
+        gn_loaded = _load_state_dict(model_gn, gn_ckpt, device)
+        if gn_loaded:
+            logger.info("DraftGraphNet checkpoint loaded from %s (%s)", gn_ckpt, gn_source)
+    if not gn_loaded:
+        logger.warning("No DraftGraphNet weights loaded; using initialized fallback weights.")
+
+    model_gn.to(device)
+    model_gn.eval()
+    models[3] = model_gn
+    if metadata_out is not None:
+        metadata_out[3] = {
+            "id": 3,
+            "key": "graphnet",
+            "name": "DraftGraphNet",
+            "label": "Draft GraphNet",
+            "weights_loaded": gn_loaded,
+            "weights_source": gn_source if gn_loaded else "untrained_fallback",
+        }
+    logger.info("DraftGraphNet model ready and registered under id 3")
 
     return models
 
@@ -388,22 +432,40 @@ def postprocess_output(
 
 
 def predict_with_model(
-    model: torch.nn.Module, tensors: Dict[str, torch.Tensor]
+    model: torch.nn.Module,
+    tensors: Dict[str, torch.Tensor],
+    otp_penalty: float = 0.18,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Run inference with the given model and input tensors."""
     logger.debug("Running inference with model %s", model.__class__.__name__)
-    outputs = model(
-        tensors["X"],
-        tensors["bp"],
-        tensors["rp"],
-        tensors["bb"],
-        tensors["rb"],
-        tensors["champ_availability"],
-        tensors["blue_roles_available"],
-        tensors["red_roles_available"],
-        tensors["step"],
-        tensors["next_side"],
-        tensors["next_phase"],
-    )
+    if isinstance(model, DraftGraphNet):
+        outputs = model(
+            tensors["X"],
+            tensors["bp"],
+            tensors["rp"],
+            tensors["bb"],
+            tensors["rb"],
+            tensors["champ_availability"],
+            tensors["blue_roles_available"],
+            tensors["red_roles_available"],
+            tensors["step"],
+            tensors["next_side"],
+            tensors["next_phase"],
+            otp_penalty=otp_penalty,
+        )
+    else:
+        outputs = model(
+            tensors["X"],
+            tensors["bp"],
+            tensors["rp"],
+            tensors["bb"],
+            tensors["rb"],
+            tensors["champ_availability"],
+            tensors["blue_roles_available"],
+            tensors["red_roles_available"],
+            tensors["step"],
+            tensors["next_side"],
+            tensors["next_phase"],
+        )
     logger.debug("Inference completed for model %s", model.__class__.__name__)
     return outputs

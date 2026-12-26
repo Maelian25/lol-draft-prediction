@@ -62,6 +62,7 @@ function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: strin
 
 function shortModelLabel(label: string): string {
   const lower = label.toLowerCase()
+  if (lower.includes('graph')) return 'GraphNet'
   if (lower.includes('transformer')) return 'Transformer'
   if (lower.includes('mlp')) return 'MLP'
   return label
