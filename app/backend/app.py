@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import torch
 
-from app.backend import routes_auth
+from app.backend import routes_auth, routes_user
 from app.backend.config import allowed_origins, get_settings, validate_production_settings
 from app.backend.db import check_schema_ready, get_engine
 from app.backend.service import DraftEngine, get_inference_device
@@ -75,6 +75,7 @@ fastapi_app.add_middleware(
     allow_headers=["*"],
 )
 fastapi_app.include_router(routes_auth.router)
+fastapi_app.include_router(routes_user.router)
 
 
 @fastapi_app.get("/health")
