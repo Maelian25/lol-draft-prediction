@@ -41,13 +41,14 @@ def _make_request(
     path: str = "/auth/login",
     scheme: str = "http",
     host: str = "testserver",
-    headers: dict[str, str] | None = None,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
     cookies: dict[str, str] | None = None,
     client_host: str | None = "198.51.100.10",
 ) -> Request:
     raw_headers: list[tuple[bytes, bytes]] = [(b"host", host.encode("latin-1"))]
     if headers:
-        for key, value in headers.items():
+        items = headers.items() if isinstance(headers, dict) else headers
+        for key, value in items:
             raw_headers.append((key.lower().encode("latin-1"), value.encode("latin-1")))
     if cookies:
         cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items())
@@ -131,6 +132,12 @@ def test_extract_client_ip_respects_trusted_proxy_hops():
     no_client = _make_request(client_host=None)
     assert extract_client_ip(no_client, trusted_proxy_hops=0) == "unknown"
 
+    multi_header = _make_request(
+        headers=[("X-Forwarded-For", "9.9.9.9"), ("X-Forwarded-For", "203.0.113.5")],
+        client_host="10.0.0.5",
+    )
+    assert extract_client_ip(multi_header, trusted_proxy_hops=1) == "203.0.113.5"
+
 
 def test_rate_limiter_blocks_and_resets_after_window():
     now = 100.0
@@ -160,32 +167,101 @@ def test_rate_limiter_blocks_and_resets_after_window():
     assert isinstance(login_limiter, SlidingWindowRateLimiter)
 
 
+def test_rate_limiter_sweeps_expired_keys_and_bounds_memory():
+    now = 0.0
+    limiter = SlidingWindowRateLimiter(clock=lambda: now, max_keys=3)
+
+    assert limiter.check("k1", max_requests=2, window_seconds=10) is True
+    now = 1.0
+    assert limiter.check("k2", max_requests=2, window_seconds=10) is True
+    now = 2.0
+    assert limiter.check("k3", max_requests=2, window_seconds=10) is True
+    assert len(limiter._hits) == 3
+
+    # Adding active key k4 while all 3 keys are active evicts oldest (k1).
+    now = 3.0
+    assert limiter.check("k4", max_requests=2, window_seconds=10) is True
+    assert len(limiter._hits) == 3
+    assert "k1" not in limiter._hits
+    assert set(limiter._hits) == {"k2", "k3", "k4"}
+
+    # After k2 expires (t=11), adding k5 sweeps expired keys rather than evicting k3/k4.
+    now = 11.5
+    assert limiter.check("k5", max_requests=2, window_seconds=10) is True
+    assert len(limiter._hits) == 3
+    assert set(limiter._hits) == {"k3", "k4", "k5"}
+
+    # Spray of unique active keys never exceeds max_keys.
+    for i in range(50):
+        assert limiter.check(f"spray:{i}", max_requests=1, window_seconds=10) is True
+        assert len(limiter._hits) <= 3
+
+
 def test_csrf_origin_allows_matching_and_rejects_foreign(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com/")
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", "false")
 
     # Listed CORS origin (case- and trailing-slash-insensitive)
     verify_csrf_origin(_make_request(headers={"Origin": "HTTP://LOCALHOST:5173/"}))
     verify_csrf_origin(_make_request(headers={"Origin": "https://app.example.com"}))
 
-    # Same-host Origin (http or https with matching Host header)
+    # Same-host Origin: https always allowed; http allowed only when scheme is http and cookie_secure is False
     verify_csrf_origin(
         _make_request(scheme="http", host="draft.local:8000", headers={"Origin": "https://draft.local:8000"})
     )
-    verify_csrf_origin(_make_request(scheme="https", host="draft.local", headers={"Origin": "http://draft.local"}))
+    verify_csrf_origin(
+        _make_request(scheme="http", host="draft.local:8000", headers={"Origin": "http://draft.local:8000"})
+    )
+    # Default port normalization (:443 and :80) including IPv6 brackets
+    verify_csrf_origin(
+        _make_request(scheme="https", host="app.example.com:443", headers={"Origin": "https://app.example.com"})
+    )
+    verify_csrf_origin(_make_request(scheme="http", host="draft.local:80", headers={"Origin": "http://draft.local"}))
+    verify_csrf_origin(_make_request(scheme="https", host="[::1]:443", headers={"Origin": "https://[::1]"}))
 
     # Absent Origin and Referer (non-browser API client)
     verify_csrf_origin(_make_request())
 
-    # Foreign Origin and literal "null" Origin
-    for bad_origin in ("https://evil.example", "null", "https://app.example.com/path"):
+    # Foreign, null, extra path, malformed IPv6, non-http scheme, and userinfo Origins
+    for bad_origin in (
+        "https://evil.example",
+        "null",
+        "https://app.example.com/path",
+        "http://[::1",
+        "https://app.example.com:badport",
+        "ftp://app.example.com",
+        "https://user:pass@app.example.com",
+        "https://@app.example.com",
+        "   ",
+    ):
         with pytest.raises(HTTPException) as exc_info:
             verify_csrf_origin(_make_request(headers={"Origin": bad_origin}))
         assert exc_info.value.status_code == 403
         assert exc_info.value.detail == "CSRF origin rejected"
 
+    # Duplicate Origin and duplicate Referer headers are rejected
+    for dup_headers in (
+        [("Origin", "https://app.example.com"), ("Origin", "https://evil.example")],
+        [("Referer", "https://app.example.com/a"), ("Referer", "https://app.example.com/b")],
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            verify_csrf_origin(_make_request(headers=dup_headers))
+        assert exc_info.value.status_code == 403
+
+    # HTTP downgrade rejected when scheme is https or cookie_secure is True
+    with pytest.raises(HTTPException) as exc_info:
+        verify_csrf_origin(_make_request(scheme="https", host="draft.local", headers={"Origin": "http://draft.local"}))
+    assert exc_info.value.status_code == 403
+
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", "true")
+    with pytest.raises(HTTPException) as exc_info:
+        verify_csrf_origin(_make_request(scheme="http", host="draft.local", headers={"Origin": "http://draft.local"}))
+    assert exc_info.value.status_code == 403
+    verify_csrf_origin(_make_request(scheme="http", host="draft.local", headers={"Origin": "https://draft.local"}))
+
     # Referer fallback: allow matching, reject foreign and malformed
     verify_csrf_origin(_make_request(headers={"Referer": "https://app.example.com/draft?tab=1"}))
-    for bad_referer in ("https://evil.example/page", "not-a-url"):
+    for bad_referer in ("https://evil.example/page", "not-a-url", "http://[::1/page"):
         with pytest.raises(HTTPException) as exc_info:
             verify_csrf_origin(_make_request(headers={"Referer": bad_referer}))
         assert exc_info.value.status_code == 403

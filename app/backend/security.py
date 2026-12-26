@@ -120,8 +120,12 @@ def extract_client_ip(request: Request, trusted_proxy_hops: int) -> str:
     socket_ip = request.client.host if request.client else "unknown"
     if trusted_proxy_hops <= 0:
         return socket_ip
-    forwarded = request.headers.get("x-forwarded-for", "")
-    entries = [part.strip() for part in forwarded.split(",") if part.strip()]
+    entries = [
+        part.strip()
+        for header in request.headers.getlist("x-forwarded-for")
+        for part in header.split(",")
+        if part.strip()
+    ]
     if len(entries) >= trusted_proxy_hops:
         return entries[-trusted_proxy_hops]
     return socket_ip
@@ -130,31 +134,49 @@ def extract_client_ip(request: Request, trusted_proxy_hops: int) -> str:
 class SlidingWindowRateLimiter:
     # shortcut: in-memory per-process limiter (single instance); move to Redis when scaling horizontally.
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, max_keys: int = 10_000) -> None:
         self._clock = clock
+        self._max_keys = max_keys
         self._lock = threading.Lock()
-        self._hits: dict[str, deque[float]] = {}
+        self._hits: dict[str, tuple[deque[float], float]] = {}
 
     def check(self, key: str, max_requests: int, window_seconds: int) -> bool:
         """Record a hit and return True if within budget, else False."""
-        now = self._clock()
-        cutoff = now - window_seconds
         with self._lock:
-            bucket = self._hits.get(key)
-            if bucket is not None:
+            now = self._clock()
+            cutoff = now - window_seconds
+            entry = self._hits.get(key)
+            if entry is not None:
+                bucket, _ = entry
                 while bucket and bucket[0] <= cutoff:
                     bucket.popleft()
                 if not bucket:
                     del self._hits[key]
                     bucket = None
+            else:
+                bucket = None
+
             if max_requests <= 0:
                 return False
             if bucket is not None and len(bucket) >= max_requests:
                 return False
+
             if bucket is None:
+                if self._max_keys <= 0:
+                    return False
+                if len(self._hits) >= self._max_keys:
+                    expired_keys = [k for k, (_, expiry) in self._hits.items() if expiry <= now]
+                    for expired_key in expired_keys:
+                        del self._hits[expired_key]
+                    if len(self._hits) >= self._max_keys:
+                        del self._hits[next(iter(self._hits))]
                 bucket = deque()
-                self._hits[key] = bucket
+            else:
+                # Reinsert so dict order reflects recency for oldest-key eviction.
+                del self._hits[key]
+
             bucket.append(now)
+            self._hits[key] = (bucket, now + window_seconds)
             return True
 
     def reset(self) -> None:
@@ -171,37 +193,64 @@ def _normalize_origin(raw: str, *, allow_path: bool) -> str | None:
     cleaned = raw.strip().rstrip("/")
     if not cleaned:
         return None
-    parts = urlsplit(cleaned)
-    if not parts.scheme or not parts.netloc:
+    try:
+        parts = urlsplit(cleaned)
+        port = parts.port
+    except ValueError:
+        return None
+
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.netloc:
+        return None
+    if parts.username is not None or parts.password is not None:
         return None
     if not allow_path and (parts.path or parts.query or parts.fragment):
         return None
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+    hostname = parts.hostname
+    if not hostname:
+        return None
+    host_display = f"[{hostname.lower()}]" if ":" in hostname else hostname.lower()
+    if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return f"{scheme}://{host_display}"
+    return f"{scheme}://{host_display}:{port}"
 
 
 def verify_csrf_origin(request: Request) -> None:
     """Reject cross-origin state-changing requests when Origin or Referer is present."""
-    origin_header = request.headers.get("origin")
-    if origin_header is not None and origin_header.strip():
-        candidate = _normalize_origin(origin_header, allow_path=False)
+    origins = request.headers.getlist("origin")
+    if len(origins) > 1:
+        raise HTTPException(status_code=403, detail="CSRF origin rejected")
+    if origins:
+        if not origins[0].strip():
+            raise HTTPException(status_code=403, detail="CSRF origin rejected")
+        candidate = _normalize_origin(origins[0], allow_path=False)
     else:
-        referer_header = request.headers.get("referer")
-        if referer_header is None or not referer_header.strip():
+        referers = request.headers.getlist("referer")
+        if len(referers) > 1:
+            raise HTTPException(status_code=403, detail="CSRF origin rejected")
+        if not referers or not referers[0].strip():
             return
-        candidate = _normalize_origin(referer_header, allow_path=True)
+        candidate = _normalize_origin(referers[0], allow_path=True)
 
     if candidate is None:
         raise HTTPException(status_code=403, detail="CSRF origin rejected")
 
+    settings = get_settings()
     allowed = {
         norm
-        for raw in allowed_origins(get_settings())
+        for raw in allowed_origins(settings)
         if (norm := _normalize_origin(raw, allow_path=False)) is not None
     }
-    host = request.headers.get("host", "").strip().lower() or request.url.netloc.lower()
-    if host:
-        allowed.add(f"http://{host}")
-        allowed.add(f"https://{host}")
+    raw_host = request.headers.get("host", "").strip() or request.url.netloc
+    if raw_host:
+        https_origin = _normalize_origin(f"https://{raw_host}", allow_path=False)
+        if https_origin is not None:
+            allowed.add(https_origin)
+        if request.url.scheme.lower() == "http" and not settings.cookie_secure:
+            http_origin = _normalize_origin(f"http://{raw_host}", allow_path=False)
+            if http_origin is not None:
+                allowed.add(http_origin)
 
     if candidate not in allowed:
         raise HTTPException(status_code=403, detail="CSRF origin rejected")
