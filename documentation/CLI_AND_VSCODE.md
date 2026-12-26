@@ -44,6 +44,28 @@ All project commands are registered under `[project.scripts]` in `pyproject.toml
 
 ---
 
+## Database Migrations & Auth Environment (`alembic`)
+
+Account auth, user preferences, and saved drafts use SQLAlchemy + Alembic (`alembic.ini` → `app/backend/migrations`).
+
+- **Local SQLite setup** (run once before `dev` or `backend`, and after pulling new migrations):
+  ```bash
+  alembic upgrade head
+  # or without activating .venv:
+  uv run alembic upgrade head
+  ```
+  By default (`DATABASE_URL=sqlite:///./data/app.db`), this creates `data/app.db` (plus WAL sidecars during runtime), all ignored by Git.
+
+- **Hosted / free-tier PostgreSQL**:
+  Set `DATABASE_URL` to your external Postgres instance (Neon, Supabase, Render, Railway — `postgres://` and `postgresql://` normalize to `postgresql+psycopg://`) and run `alembic upgrade head` during release/startup. Configure:
+  - `ENV=production` (enforces `AUTH_COOKIE_SECURE=true` and non-SQLite `DATABASE_URL` unless `ALLOW_INSECURE_LOCAL_DEFAULTS=1`)
+  - `AUTH_COOKIE_SECURE=true` and `AUTH_COOKIE_SAMESITE=lax`
+  - `TRUSTED_PROXY_HOPS=1` and `UVICORN_PROXY_ARGS="--proxy-headers --forwarded-allow-ips=*"`
+  - `INVITE_CODE=<secret>` *(optional: restricts sign-ups)*
+  - Same-origin `/api/*` proxy (Vite dev proxy, Nginx in Docker Compose, or a Vercel rewrite) so `HttpOnly` session cookies work first-party. Note that default SQLite inside Docker Compose is container-ephemeral unless a volume is mounted or external Postgres is used.
+
+---
+
 ## Running from VS Code
 
 Tasks are defined in `.vscode/tasks.json` and call `${workspaceFolder}/.venv/bin/<command>` directly, so they work even if your default shell has not activated `.venv`.
