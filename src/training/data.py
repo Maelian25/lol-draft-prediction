@@ -13,7 +13,7 @@ from typing import Dict, Optional
 
 import torch
 
-from src.v3.features import ROLE_PAIRS
+from src.training.features import ROLE_PAIRS
 
 DEFAULT_MATCHES_PATH = "data/v3/matches_v3.pt"
 DEFAULT_PRIORS_PATH = "data/v3/priors_v3.pt"

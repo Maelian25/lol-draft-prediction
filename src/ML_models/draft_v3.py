@@ -25,7 +25,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.ML_models.base import BaseDraftModel
-from src.v3.features import ROLE_PAIRS
+from src.training.features import ROLE_PAIRS
 
 
 def _role_pair_matrix() -> torch.Tensor:
@@ -556,7 +556,7 @@ class DraftV3Net(BaseDraftModel):
         wr_ensemble: Optional[Dict[str, torch.Tensor]] = None,
         **kwargs,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        from src.v3.inference import predict_v3
+        from src.ML_models.draft_v3_inference import predict_v3
 
         return predict_v3(
             model=self,

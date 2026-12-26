@@ -22,7 +22,7 @@ from scipy.sparse import coo_matrix
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss, roc_auc_score
 
-from src.v3.features import ROLE_PAIRS
+from src.training.features import ROLE_PAIRS
 
 
 def _metrics(y: np.ndarray, p: np.ndarray) -> Dict[str, float]:

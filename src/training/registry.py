@@ -25,8 +25,9 @@ import torch
 from src.ML_models.base import BaseDraftModel
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_graph_net import DraftGraphNet
+from src.ML_models.draft_oracle_net import DraftOracleNet
 from src.ML_models.draft_transformer import DraftTransformer
-from src.v3.model import DraftV3Net
+from src.ML_models.draft_v3 import DraftV3Net
 
 
 @dataclass
@@ -116,8 +117,8 @@ def build_model(name: str, ctx: ModelContext, **overrides: Any) -> BaseDraftMode
 @register_model(
     "mlp",
     api_id=1,
-    display_name="DraftMLPModel",
-    label="MLP (Residual)",
+    display_name="Neural Baseline (MLP)",
+    label="Baseline MLP",
     default_config={
         "epochs": 14,
         "batch_size": 512,
@@ -127,7 +128,7 @@ def build_model(name: str, ctx: ModelContext, **overrides: Any) -> BaseDraftMode
         "any_role_prob": 0.20,
         "train_wr": True,
     },
-    export_name="mlp_model.pth",
+    export_name="baseline_mlp_model.pth",
     ckpt_dir="data/MLP_checkpoints",
     ckpt_prefix="mlp",
 )
@@ -146,8 +147,8 @@ def _build_mlp(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
 @register_model(
     "transformer",
     api_id=2,
-    display_name="DraftTransformer",
-    label="Draft Transformer",
+    display_name="Draft Sequence (Transformer)",
+    label="Sequence Transformer",
     default_config={
         "epochs": 14,
         "batch_size": 512,
@@ -157,7 +158,7 @@ def _build_mlp(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
         "any_role_prob": 0.20,
         "train_wr": True,
     },
-    export_name="transformer_model.pth",
+    export_name="sequence_transformer_model.pth",
     ckpt_dir="data/TRANSFORMER_checkpoints",
     ckpt_prefix="transformer",
 )
@@ -176,8 +177,8 @@ def _build_transformer(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
 @register_model(
     "graphnet",
     api_id=3,
-    display_name="DraftGraphNet",
-    label="Draft GraphNet",
+    display_name="Synergy Graph (GraphNet)",
+    label="Synergy GraphNet",
     default_config={
         "epochs": 12,
         "batch_size": 512,
@@ -187,7 +188,7 @@ def _build_transformer(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
         "any_role_prob": 0.20,
         "train_wr": True,
     },
-    export_name="graphnet_model.pth",
+    export_name="synergy_graphnet_model.pth",
     ckpt_dir="data/GRAPHNET_checkpoints",
     ckpt_prefix="best_model",
 )
@@ -206,8 +207,8 @@ def _build_graphnet(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
 @register_model(
     "v3",
     api_id=4,
-    display_name="DraftV3Net",
-    label="Draft V3 (Zero-Scratch)",
+    display_name="DraftPilot V3 (Pro)",
+    label="DraftPilot V3",
     default_config={
         "epochs": 12,
         "batch_size": 1024,
@@ -217,7 +218,7 @@ def _build_graphnet(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
         "any_role_prob": 0.20,
         "train_wr": False,
     },
-    export_name="v3_model.pth",
+    export_name="draftpilot_v3_model.pth",
     ckpt_dir="data/V3_checkpoints",
     ckpt_prefix="best_v3",
     uses_wr_ensemble=True,
@@ -246,4 +247,34 @@ def _build_v3(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
         ffn_dim=int(overrides.get("ffn_dim", 640)),
         dropout=float(overrides.get("dropout", 0.20)),
         priors=ctx.priors or None,
+    )
+
+
+@register_model(
+    "oracle",
+    api_id=5,
+    display_name="Role Experts (Oracle)",
+    label="Role Experts",
+    default_config={
+        "epochs": 14,
+        "batch_size": 2048,
+        "lr": 1.5e-3,
+        "weight_decay": 2e-2,
+        "label_smoothing": 0.0,
+        "any_role_prob": 0.20,
+        "train_wr": True,
+    },
+    export_name="oracle_model.pth",
+    ckpt_dir="data/ORACLE_checkpoints",
+    ckpt_prefix="best_oracle",
+)
+def _build_oracle(ctx: ModelContext, **overrides: Any) -> BaseDraftModel:
+    return DraftOracleNet(
+        num_champions=int(overrides.get("num_champions", ctx.num_champions)),
+        num_roles=5,
+        d_emb=int(overrides.get("d_emb", 160)),
+        hidden_dim=int(overrides.get("hidden_dim", 512)),
+        num_blocks=int(overrides.get("num_blocks", 4)),
+        dropout=float(overrides.get("dropout", 0.25)),
+        priors=None,
     )

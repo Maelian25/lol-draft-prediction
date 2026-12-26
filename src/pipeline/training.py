@@ -18,13 +18,13 @@ PRIORS_V3_PATH = "data/v3/priors_v3.pt"
 def ensure_v3_artifacts(rebuild: bool = False) -> None:
     """Build clean role-slotted dataset & leak-free priors when missing or `--rebuild`."""
     if rebuild or not os.path.exists(MATCHES_V3_PATH):
-        from src.v3.dataset import build_v3_dataset
+        from src.training.dataset import build_v3_dataset
 
         logger.info("Building clean role-slotted dataset -> %s", MATCHES_V3_PATH)
         build_v3_dataset(out_path=MATCHES_V3_PATH)
 
     if rebuild or not os.path.exists(PRIORS_V3_PATH):
-        from src.v3.features import build_v3_priors
+        from src.training.features import build_v3_priors
 
         logger.info("Building leak-free domain priors -> %s", PRIORS_V3_PATH)
         build_v3_priors(matches_path=MATCHES_V3_PATH, out_path=PRIORS_V3_PATH)

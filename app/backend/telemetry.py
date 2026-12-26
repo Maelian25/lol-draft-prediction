@@ -18,7 +18,7 @@ from app.backend.service import (
     SYNERGY_MATRIX_PATH,
     find_best_checkpoint,
 )
-from src.training.registry import get_model_spec
+from src.training.registry import get_model_spec, list_api_specs
 from src.utils.champions_helper import get_num_champions
 from src.utils.logger_config import get_logger
 
@@ -29,8 +29,10 @@ PROCESSED_DIR = Path("./data/processed")
 GAME_STATES_PATH = Path("./data/representation/game_states.parquet")
 CHAMPION_EMBEDDINGS_PATH = Path("./data/representation/champion_embeddings.parquet")
 V3_WR_METRICS_PATH = Path("./data/v3/wr_ensemble_metrics.json")
+V3_HISTORY_PATH = Path("./data/V3_checkpoints/draft_v3_clean_history.json")
 
 MIN_RUN_EPOCHS = 5
+MAX_RUNS_PER_FAMILY = 2
 MAX_RUNS_RETURNED = 12
 
 SCALAR_TAG_MAP: dict[str, str] = {
@@ -118,6 +120,158 @@ def _read_checkpoint_info(ckpt_path: str) -> dict[str, Any]:
     return info
 
 
+def _infer_architecture(
+    model_key: str,
+    model: Optional[torch.nn.Module],
+    ckpt_arch: Optional[dict[str, Any]],
+    num_champions: int,
+) -> dict[str, Any]:
+    """Return complete architecture dict, combining live model introspection with checkpoint metadata."""
+    out: dict[str, Any] = {"num_champions": num_champions}
+    if model is not None:
+        if model_key == "mlp":
+            if hasattr(model, "mode"):
+                out["mode"] = str(model.mode)
+            if hasattr(model, "embed_size"):
+                out["embed_size"] = int(model.embed_size)
+            blocks = getattr(model, "blocks", None)
+            if blocks is not None and len(blocks) > 0:
+                out["num_res_blocks"] = int(len(blocks))
+                lin1 = getattr(blocks[0], "linear1", None)
+                if lin1 is not None and hasattr(lin1, "in_features"):
+                    out["hidden_dim"] = int(lin1.in_features)
+            if hasattr(model, "step_embed_size"):
+                out["step_embed_size"] = int(model.step_embed_size)
+            if hasattr(model, "dropout"):
+                out["dropout"] = float(model.dropout)
+            out["pick_head"] = "dual pick/ban MLP"
+            out["winrate_head"] = "stats + side emb MLP"
+        elif model_key == "transformer":
+            if hasattr(model, "d_model"):
+                out["d_model"] = int(model.d_model)
+            tr = getattr(model, "transformer", None)
+            layers = getattr(tr, "layers", None) if tr is not None else None
+            if layers is not None and len(layers) > 0:
+                out["num_layers"] = int(len(layers))
+                attn = getattr(layers[0], "self_attn", None)
+                if attn is not None and hasattr(attn, "num_heads"):
+                    out["n_heads"] = int(attn.num_heads)
+                lin1 = getattr(layers[0], "linear1", None)
+                if lin1 is not None and hasattr(lin1, "out_features"):
+                    out["ffn_dim"] = int(lin1.out_features)
+            hd = getattr(model, "head_dropout", None)
+            if hd is not None and hasattr(hd, "p"):
+                out["dropout"] = float(hd.p)
+            out["pick_head"] = "dual pick/ban MLP"
+            out["winrate_head"] = "stats + side emb MLP"
+        elif model_key == "graphnet":
+            if hasattr(model, "d_model"):
+                out["d_model"] = int(model.d_model)
+            if hasattr(model, "n_heads"):
+                out["n_heads"] = int(model.n_heads)
+            if hasattr(model, "num_layers"):
+                out["num_layers"] = int(model.num_layers)
+            if hasattr(model, "dropout"):
+                out["dropout"] = float(model.dropout)
+            if hasattr(model, "static_dim"):
+                out["static_dim"] = int(model.static_dim)
+            out["pick_head"] = "role-gated prototype + pairwise syn/cnt"
+            out["winrate_head"] = "end-to-end antisymmetric"
+        elif model_key == "v3":
+            for attr in ("d_model", "n_heads", "num_layers", "ffn_dim", "dropout", "static_dim", "meta_dim"):
+                if hasattr(model, attr):
+                    val = getattr(model, attr)
+                    out[attr] = float(val) if attr == "dropout" else int(val)
+            out["pick_head"] = "role-conditioned transformer + priors"
+            out["winrate_head"] = "calibrated antisymmetric ensemble"
+        elif model_key == "oracle":
+            for attr in ("d_emb", "hidden_dim", "num_blocks", "dropout_rate"):
+                if hasattr(model, attr):
+                    val = getattr(model, attr)
+                    key = "dropout" if attr == "dropout_rate" else attr
+                    out[key] = float(val) if attr == "dropout_rate" else int(val)
+            out["pick_head"] = "factorized role experts + PMI priors"
+            out["winrate_head"] = "calibrated antisymmetric LogReg"
+
+    if isinstance(ckpt_arch, dict):
+        for k, v in ckpt_arch.items():
+            out[k] = v
+    return out
+
+
+def _infer_hyperparameters(
+    model_key: str,
+    ckpt_hyper: Optional[dict[str, Any]],
+) -> dict[str, Any]:
+    """Return complete hyperparameters dict using checkpoint values over registry defaults."""
+    out: dict[str, Any] = {
+        "optimizer": "AdamW",
+        "scheduler": "Warmup + Cosine",
+    }
+    try:
+        spec = get_model_spec(model_key)
+        for k, v in (spec.default_config or {}).items():
+            out[k] = v
+    except ValueError:
+        pass
+    if isinstance(ckpt_hyper, dict):
+        for k, v in ckpt_hyper.items():
+            out[k] = v
+    return out
+
+
+def _load_v3_history_run() -> Optional[dict[str, Any]]:
+    """Parse `draft_v3_clean_history.json` into the same curve format as TensorBoard runs."""
+    if not V3_HISTORY_PATH.is_file():
+        return None
+    try:
+        with open(V3_HISTORY_PATH, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        history = payload.get("history")
+        if not isinstance(history, list) or len(history) < MIN_RUN_EPOCHS:
+            return None
+        curve = []
+        for idx, row in enumerate(history):
+            ep = int(row.get("epoch", idx + 1))
+            curve.append({
+                "epoch": ep,
+                "train_loss": _round_opt(row.get("train_loss")),
+                "val_loss": _round_opt(row.get("role_pick_ce")),
+                "train_top1": None,
+                "train_top5": None,
+                "train_top10": None,
+                "val_top1": _round_opt(row.get("role_pick_top1")),
+                "val_top5": _round_opt(row.get("role_pick_top5")),
+                "val_top10": _round_opt(row.get("role_pick_top10")),
+                "val_role_acc": _round_opt(row.get("role_acc")),
+                "val_wr_mae": None,
+                "val_wr_mae_late": None,
+                "val_wr_acc_late": _round_opt(row.get("wr_late_acc")),
+                "val_pick_top10": _round_opt(row.get("role_pick_top10")),
+                "val_ban_top10": _round_opt(row.get("clean_ban_top10")),
+            })
+        t10 = [p for p in curve if p["val_top10"] is not None]
+        best = max(t10, key=lambda p: p["val_top10"]) if t10 else None
+        return {
+            "run_name": "draft_v3_clean",
+            "family": "v3",
+            "epochs": len(curve),
+            "best_epoch": best["epoch"] if best else None,
+            "best_val_top10": best["val_top10"] if best else None,
+            "best_val_top5": best["val_top5"] if best else None,
+            "best_val_top1": best["val_top1"] if best else None,
+            "best_val_loss": min((p["val_loss"] for p in curve if p["val_loss"] is not None), default=None),
+            "best_val_role_acc": max((p["val_role_acc"] for p in curve if p["val_role_acc"] is not None), default=None),
+            "best_val_wr_acc_late": max((p["val_wr_acc_late"] for p in curve if p["val_wr_acc_late"] is not None), default=None),
+            "best_val_wr_mae_late": None,
+            "curve": curve,
+            "_mtime": V3_HISTORY_PATH.stat().st_mtime,
+        }
+    except Exception as exc:
+        logger.warning("Failed reading V3 history JSON %s: %s", V3_HISTORY_PATH, exc)
+        return None
+
+
 class TelemetryCollector:
     """Extensible overview builder; subclass & override hooks to add new metric sources."""
 
@@ -128,13 +282,14 @@ class TelemetryCollector:
         return _cached_tensorboard_runs()
 
     def resolve_checkpoint(self, model_key: str) -> Optional[str]:
-        direct = MODELS_DIR / f"{model_key}_model.pth"
-        if direct.is_file():
-            return str(direct)
         try:
             spec = get_model_spec(model_key)
         except ValueError:
             return None
+        export_name = spec.export_name or f"{model_key}_model.pth"
+        direct = MODELS_DIR / export_name
+        if direct.is_file():
+            return str(direct)
         if spec.ckpt_dir and spec.ckpt_prefix:
             best = find_best_checkpoint(spec.ckpt_dir, spec.ckpt_prefix)
             if best and os.path.isfile(best):
@@ -217,8 +372,8 @@ class TelemetryCollector:
                 "trainable_params": sum(p.numel() for p in model.parameters() if p.requires_grad) if model else 0,
                 "total_tensors_elements": sum(t.numel() for t in model.state_dict().values()) if model else 0,
                 "mtl_loss_log_vars": ckpt_info["mtl_loss_log_vars"],
-                "architecture": ckpt_info.get("architecture") or {"num_champions": dataset["num_champions"]},
-                "hyperparameters": ckpt_info.get("hyperparameters") or {},
+                "architecture": _infer_architecture(key, model, ckpt_info.get("architecture"), dataset["num_champions"]),
+                "hyperparameters": _infer_hyperparameters(key, ckpt_info.get("hyperparameters")),
                 "best_metrics": self.extract_metrics(key, matched, ckpt_info),
                 "active_run": matched["run_name"] if matched else ckpt_info.get("run_name"),
             })
@@ -234,53 +389,69 @@ class TelemetryCollector:
 
 @lru_cache(maxsize=1)
 def _cached_tensorboard_runs() -> list[dict[str, Any]]:
-    if not RUNS_DIR.is_dir():
-        return []
-    try:
-        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
-    except Exception:
-        return []
-
+    active_families = {s.name for s in list_api_specs()}
     parsed: list[dict[str, Any]] = []
-    for run_dir in sorted(RUNS_DIR.iterdir()):
-        if not run_dir.is_dir():
-            continue
+
+    v3_run = _load_v3_history_run()
+    if v3_run is not None and v3_run["family"] in active_families:
+        parsed.append(v3_run)
+
+    if RUNS_DIR.is_dir():
         try:
-            ea = EventAccumulator(str(run_dir))
-            ea.Reload()
-            tags = set(ea.Tags().get("scalars", []))
-            if not tags:
-                continue
-            by_step: dict[int, dict[str, float]] = {}
-            for tb_tag, field in SCALAR_TAG_MAP.items():
-                if tb_tag in tags:
-                    for ev in ea.Scalars(tb_tag):
-                        by_step.setdefault(int(ev.step), {})[field] = round(float(ev.value), 4)
-            if len(by_step) < MIN_RUN_EPOCHS:
-                continue
-            curve = [{"epoch": s + 1, **{f: by_step[s].get(f) for f in CURVE_FIELDS}} for s in sorted(by_step)]
-            t10 = [p for p in curve if p["val_top10"] is not None]
-            best = max(t10, key=lambda p: p["val_top10"]) if t10 else None
-            parsed.append({
-                "run_name": run_dir.name,
-                "family": _infer_run_family(run_dir.name),
-                "epochs": len(curve),
-                "best_epoch": best["epoch"] if best else None,
-                "best_val_top10": best["val_top10"] if best else None,
-                "best_val_top5": best["val_top5"] if best else None,
-                "best_val_top1": best["val_top1"] if best else None,
-                "best_val_loss": min((p["val_loss"] for p in curve if p["val_loss"] is not None), default=None),
-                "best_val_role_acc": max((p["val_role_acc"] for p in curve if p["val_role_acc"] is not None), default=None),
-                "best_val_wr_acc_late": max((p["val_wr_acc_late"] for p in curve if p["val_wr_acc_late"] is not None), default=None),
-                "best_val_wr_mae_late": min((p["val_wr_mae_late"] for p in curve if p["val_wr_mae_late"] is not None), default=None),
-                "curve": curve,
-                "_mtime": run_dir.stat().st_mtime,
-            })
-        except Exception as exc:
-            logger.warning("Skipping TensorBoard run %s: %s", run_dir, exc)
+            from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+        except Exception:
+            EventAccumulator = None
+        if EventAccumulator is not None:
+            for run_dir in sorted(RUNS_DIR.iterdir()):
+                if not run_dir.is_dir():
+                    continue
+                family = _infer_run_family(run_dir.name)
+                if family not in active_families:
+                    continue
+                try:
+                    ea = EventAccumulator(str(run_dir))
+                    ea.Reload()
+                    tags = set(ea.Tags().get("scalars", []))
+                    if not tags:
+                        continue
+                    by_step: dict[int, dict[str, float]] = {}
+                    for tb_tag, field in SCALAR_TAG_MAP.items():
+                        if tb_tag in tags:
+                            for ev in ea.Scalars(tb_tag):
+                                by_step.setdefault(int(ev.step), {})[field] = round(float(ev.value), 4)
+                    if len(by_step) < MIN_RUN_EPOCHS:
+                        continue
+                    curve = [{"epoch": s + 1, **{f: by_step[s].get(f) for f in CURVE_FIELDS}} for s in sorted(by_step)]
+                    t10 = [p for p in curve if p["val_top10"] is not None]
+                    best = max(t10, key=lambda p: p["val_top10"]) if t10 else None
+                    parsed.append({
+                        "run_name": run_dir.name,
+                        "family": family,
+                        "epochs": len(curve),
+                        "best_epoch": best["epoch"] if best else None,
+                        "best_val_top10": best["val_top10"] if best else None,
+                        "best_val_top5": best["val_top5"] if best else None,
+                        "best_val_top1": best["val_top1"] if best else None,
+                        "best_val_loss": min((p["val_loss"] for p in curve if p["val_loss"] is not None), default=None),
+                        "best_val_role_acc": max((p["val_role_acc"] for p in curve if p["val_role_acc"] is not None), default=None),
+                        "best_val_wr_acc_late": max((p["val_wr_acc_late"] for p in curve if p["val_wr_acc_late"] is not None), default=None),
+                        "best_val_wr_mae_late": min((p["val_wr_mae_late"] for p in curve if p["val_wr_mae_late"] is not None), default=None),
+                        "curve": curve,
+                        "_mtime": run_dir.stat().st_mtime,
+                    })
+                except Exception as exc:
+                    logger.warning("Skipping TensorBoard run %s: %s", run_dir, exc)
 
     parsed.sort(key=lambda r: (r["best_val_top10"] or -1.0, r["_mtime"]), reverse=True)
-    return parsed[:MAX_RUNS_RETURNED]
+    kept: list[dict[str, Any]] = []
+    per_family: dict[str, int] = {}
+    for run in parsed:
+        fam = run["family"]
+        if per_family.get(fam, 0) >= MAX_RUNS_PER_FAMILY:
+            continue
+        per_family[fam] = per_family.get(fam, 0) + 1
+        kept.append(run)
+    return kept[:MAX_RUNS_RETURNED]
 
 
 @lru_cache(maxsize=1)

@@ -3,8 +3,8 @@
 import os
 import torch
 
-from src.v3.inference import assign_picks_to_roles, compute_ensemble_winrate, predict_v3
-from src.v3.model import DraftV3Net
+from src.ML_models.draft_v3_inference import assign_picks_to_roles, compute_ensemble_winrate, predict_v3
+from src.ML_models.draft_v3 import DraftV3Net
 
 
 def test_draft_v3_shapes_and_antisymmetry():

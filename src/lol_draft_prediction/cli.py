@@ -21,7 +21,7 @@ def _resolve_project_root() -> Path:
 
 
 PROJECT_ROOT: Path = _resolve_project_root()
-MODEL_CHOICES = ("v3", "graphnet", "transformer", "mlp", "both", "all")
+MODEL_CHOICES = ("v3", "oracle", "graphnet", "transformer", "mlp", "both", "all")
 
 CLEAN_PATTERNS: tuple[str, ...] = (
     "data/datasets/*",
@@ -32,6 +32,7 @@ CLEAN_PATTERNS: tuple[str, ...] = (
     "data/matrices/counter_matrix.parquet",
     "data/matrices/synergy_matrix.parquet",
     "data/V3_checkpoints/*",
+    "data/ORACLE_checkpoints/*",
     "data/GRAPHNET_checkpoints/*",
     "data/MLP_checkpoints/*",
     "data/TRANSFORMER_checkpoints/*",
@@ -136,7 +137,7 @@ def _expand_model_targets(choice: str) -> List[str]:
     if choice == "both":
         return ["mlp", "transformer"]
     if choice == "all":
-        return ["mlp", "transformer", "graphnet", "v3"]
+        return ["mlp", "transformer", "graphnet", "v3", "oracle"]
     return [choice]
 
 
@@ -441,7 +442,7 @@ def help_cmd(argv: Optional[List[str]] = None) -> None:
         ("lol-draft-prediction", "Affiche cette aide et la liste des commandes"),
         ("scrap", "Scrape les matchs Ranked SoloQ (reprise automatique)"),
         ("analyze", "Calcule matrices & game_states (local ou --from-hf)"),
-        ("train", "Entraîne v3, graphnet, transformer, mlp ou all via UnifiedTrainer"),
+        ("train", "Entraîne v3, oracle, graphnet, transformer, mlp ou all via UnifiedTrainer"),
         ("pipeline", "Lance le pipeline complet (scrap -> analyze -> train)"),
         ("backend", "Démarre le serveur FastAPI (Uvicorn)"),
         ("frontend", "Démarre le serveur de dev React/Vite"),

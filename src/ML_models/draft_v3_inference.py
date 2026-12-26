@@ -9,13 +9,13 @@ Handles both:
 from __future__ import annotations
 
 from itertools import permutations
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 
-from src.v3.features import ROLE_PAIRS
-from src.v3.model import DraftV3Net
+from src.training.features import ROLE_PAIRS
+from src.ML_models.draft_v3 import DraftV3Net
 
 
 def assign_picks_to_roles(
