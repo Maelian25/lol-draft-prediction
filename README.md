@@ -2,16 +2,17 @@
 
 A machine learning pipeline and web app for predicting picks, bans, and win probabilities during League of Legends Ranked SoloQ drafts.
 
-The project collects high-ELO match data (Challenger, Grandmaster, and Master across EU, KR, and US), builds role-aware matchup and synergy tables, trains four PyTorch/statistical models (**DraftV3Net**, **DraftGraphNet**, **DraftTransformer**, and **DraftMLP**), and serves live recommendations through a FastAPI backend and React + Vite frontend (`DraftPilot`).
+The project collects high-ELO match data (Challenger, Grandmaster, and Master across EU, KR, and US), builds role-aware matchup and synergy tables, trains five PyTorch/statistical models (**DraftPilot V3**, **Role Experts / Oracle**, **Synergy GraphNet**, **Sequence Transformer**, and **Baseline MLP**), and serves live recommendations through a FastAPI backend and React + Vite frontend (`DraftPilot`).
 
 ## Models
 
-| ID | Key | Architecture | Role-aware | Winrate | Notes |
-|---|---|---|---|---|---|
-| 4 | `v3` | `DraftV3Net` + LOO/OneHot-Role ensemble | Yes (per-pick role slots) | Exact antisymmetric LOO + OneHot-Role (`54.55%` Acc, `0.5592` AUC, `0.2471` Brier) | Default model. Trained from raw JSONs (`152,496` matches, patches `16.23` and `16.24`), clean bans only, `RolePick@10 = 51.65%`, `Role = 57.47%`. |
-| 3 | `graphnet` | `DraftGraphNet` | Aggregate mask only | End-to-end antisymmetric (`52.91%`) | Pairwise interaction GNN (`Top-10 = 37.50%` on legacy `16.23` split). |
-| 2 | `transformer` | `DraftTransformer` | Aggregate mask only | Side-embedded head (`52.45%`) | Legacy baseline (`Top-10 = 37.49%`). |
-| 1 | `mlp` | `DraftMLPModel` | Aggregate mask only | Side-embedded head (`52.57%`) | Legacy baseline (`Top-10 = 36.74%`). |
+| ID | Key | Architecture | Export filename | Role-aware | Winrate | Notes |
+|---|---|---|---|---|---|---|
+| 4 | `v3` | `DraftV3Net` + LOO/OneHot-Role ensemble | `draftpilot_v3_model.pth` | Yes (per-pick role slots) | Exact antisymmetric LOO + OneHot-Role (`54.55%` Acc, `0.5592` AUC, `0.2471` Brier) | Default model. Trained from raw JSONs (`152,496` matches, patches `16.23` and `16.24`), clean bans only, `RolePick@10 = 51.65%`, `Role = 57.47%`. |
+| 5 | `oracle` | `DraftOracleNet` (role experts) | `oracle_model.pth` | Yes (role-expert heads) | End-to-end head | Registered in `src/training/registry.py` and supported in `cli.py`. |
+| 3 | `graphnet` | `DraftGraphNet` | `synergy_graphnet_model.pth` | Aggregate mask only | End-to-end antisymmetric (`52.91%`) | Pairwise interaction GNN (`Top-10 = 37.50%` on legacy `16.23` split). |
+| 2 | `transformer` | `DraftTransformer` | `sequence_transformer_model.pth` | Aggregate mask only | Side-embedded head (`52.45%`) | Legacy baseline (`Top-10 = 37.49%`). |
+| 1 | `mlp` | `DraftMLPModel` | `baseline_mlp_model.pth` | Aggregate mask only | Side-embedded head (`52.57%`) | Legacy baseline (`Top-10 = 36.74%`). |
 
 ## Project layout
 
@@ -20,9 +21,8 @@ main.py                        # Classic CLI pipeline entrypoint
 pyproject.toml                 # Dependencies, pytest config, and [project.scripts] CLI commands
 documentation/                 # Guides (CLI, scraping, Hugging Face, retraining, Docker)
 src/
-  training/                      # UnifiedTrainer, model registry, masked losses, V3 dataset loader
-  v3/                            # V3 raw-JSON dataset, leak-free priors, DraftV3Net, LOO WR ensemble
-  ML_models/                     # BaseDraftModel, DraftGraphNet, DraftTransformer, DraftMLP, Bradley-Terry
+  training/                      # UnifiedTrainer, model registry, shared dataset & leak-free priors
+  ML_models/                     # BaseDraftModel, DraftV3Net (+ inference & WR ensemble), DraftOracleNet, DraftGraphNet, DraftTransformer, DraftMLP, Bradley-Terry
   lol_draft_prediction/cli.py    # CLI commands (scrap, analyze, train, dev, upload-hf, clean, ...)
   pipeline/                      # Scraping, analysis, and training orchestration
   data_scrapping/                # Riot API dataset extractor & atomic resume state
@@ -31,9 +31,11 @@ src/
 app/
   backend/                       # 4-file FastAPI inference API, telemetry, and HF uploader
   frontend/                      # React + TypeScript + Vite 5-page web interface
-tests/                           # Unit tests (unified trainer, v3, graphnet, scraper, CLI, HF)
-data/                          # Local datasets, v3 caches, matrices, checkpoints
+tests/                           # Unit tests (unified trainer, v3, oracle, graphnet, scraper, CLI, HF)
+data/                          # Local datasets, data/v3 caches, matrices, checkpoints
 ```
+
+> Branch note: `master` is the main full-stack branch (web app + ML pipeline). `legacy/ml-only` preserves the historical pre-frontend snapshot (`5d24b34`).
 
 ## Quickstart
 
@@ -62,7 +64,7 @@ FastAPI runs on `http://127.0.0.1:8000` and Vite runs on `http://localhost:5173`
 
 ## Unified trainer (`src/training/`)
 
-All four models (`v3`, `graphnet`, `transformer`, `mlp`) and any new architecture share one trainer, one clean dataset (`data/v3/matches_v3.pt`), exact masked cross-entropy, clean-ban supervision, and deterministic apples-to-apples evaluation:
+All five models (`v3`, `oracle`, `graphnet`, `transformer`, `mlp`) and any new architecture share one trainer, one clean dataset (`data/v3/matches_v3.pt`), exact masked cross-entropy, clean-ban supervision, and deterministic apples-to-apples evaluation:
 
 ```bash
 # List registered models and defaults
@@ -70,6 +72,7 @@ All four models (`v3`, `graphnet`, `transformer`, `mlp`) and any new architectur
 
 # Train any registered model (saves unwrapped state_dict compatible with FastAPI)
 .venv/bin/python -m src.training --model v3 --epochs 12 --export-backend
+.venv/bin/python -m src.training --model oracle --epochs 14 --train-wr --export-backend
 .venv/bin/python -m src.training --model graphnet --epochs 12 --train-wr --export-backend
 .venv/bin/python -m src.training --model transformer --epochs 14 --train-wr --export-backend
 .venv/bin/python -m src.training --model mlp --epochs 14 --train-wr --export-backend
@@ -80,19 +83,19 @@ All four models (`v3`, `graphnet`, `transformer`, `mlp`) and any new architectur
 
 To add a new model, subclass `BaseDraftModel` (or `LegacyTupleDraftModel`) in `src/ML_models/base.py`, register it with `@register_model("my_model")` in `src/training/registry.py`, and run `.venv/bin/python -m src.training --model my_model --export-backend`.
 
-## DraftV3 data pipeline (from raw JSONs)
+## Shared clean data pipeline (from raw JSONs)
 
 ```bash
 # 1. Extract 152k+ clean role-slotted matches with stratified split
-.venv/bin/python -m src.v3.dataset
+.venv/bin/python -m src.training.dataset
 
 # 2. Compute leak-free matchup, duo-synergy, and anti-OTP priors (train split only)
-.venv/bin/python -m src.v3.features
+.venv/bin/python -m src.training.features
 
 # 3. Train the calibrated antisymmetric Winrate ensemble (exact LOO + OneHot-Role)
-.venv/bin/python -m src.v3.winrate_ensemble
+.venv/bin/python -m src.ML_models.winrate_ensemble
 
-# 4. Train DraftV3Net via UnifiedTrainer and export to app/backend/models/v3_model.pth
+# 4. Train DraftV3Net via UnifiedTrainer and export to app/backend/models/draftpilot_v3_model.pth
 .venv/bin/python -m src.training --model v3 --epochs 12 --export-backend
 ```
 
@@ -103,7 +106,7 @@ To add a new model, subclass `BaseDraftModel` (or `LegacyTupleDraftModel`) in `s
 | `lol-draft-prediction` | List available commands |
 | `scrap` | Scrape Ranked SoloQ matches (resumable after `Ctrl+C`) |
 | `analyze` | Build legacy synergy/counter matrices and `game_states` (local or `--from-hf`) |
-| `train` | Train `v3` (default), `graphnet`, `transformer`, `mlp`, `both`, or `all` |
+| `train` | Train `v3` (default), `oracle`, `graphnet`, `transformer`, `mlp`, `both`, or `all` |
 | `pipeline` | Run scraping, analysis, and training end-to-end |
 | `dev` / `backend` / `frontend` | Start FastAPI and React/Vite together or separately |
 | `upload-dataset` / `download-dataset` | Sync consolidated `.parquet` datasets with Hugging Face Datasets |

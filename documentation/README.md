@@ -60,9 +60,10 @@ scrap --patches 16.23 16.24 --since 2026-11-18
 # Consolidate JSONs to Parquet and upload to Hugging Face Datasets
 upload-dataset --patches 16.23 16.24
 
-# Build matrices & train both models (local data or directly from Hugging Face)
-analyze --patches 16.23 16.24 --no-plots --rebuild
-train --model both --rebuild
-# or directly from Hugging Face:
-train --from-hf --model both --rebuild
+# Build clean role-slotted data and train models (local data or directly from Hugging Face)
+train --model v3 --rebuild
+train --model all
+# or legacy matrices / analysis directly from Hugging Face:
+analyze --from-hf --no-plots --rebuild
+train --from-hf --model all --rebuild
 ```

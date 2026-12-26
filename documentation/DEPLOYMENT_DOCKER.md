@@ -15,7 +15,7 @@ The project ships with a production-ready Docker setup supporting both **full-st
 
 ### Prepare environment variables
 
-On your server, configure `.env` (or export variables) with your Hugging Face model repo (or place `transformer_model.pth` / `mlp_model.pth` in `app/backend/models/`):
+On your server, configure `.env` (or export variables) with your Hugging Face model repo (or place the exported `.pth` checkpoints — e.g. `draftpilot_v3_model.pth`, `oracle_model.pth`, `synergy_graphnet_model.pth`, `sequence_transformer_model.pth`, `baseline_mlp_model.pth` — in `app/backend/models/`):
 
 ```env
 # Automatically download weights at container startup (recommended)

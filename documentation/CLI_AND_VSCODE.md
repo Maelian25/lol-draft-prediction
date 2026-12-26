@@ -28,15 +28,15 @@ All project commands are registered under `[project.scripts]` in `pyproject.toml
 | `lol-draft-prediction` | Print help and list all available commands | `lol-draft-prediction` |
 | `scrap` | Scrape Ranked SoloQ matches (EU, KR, US) with automatic resume | `scrap --patches 16.23 16.24 --since 2026-11-18` |
 | `analyze` | Compute stats, synergy/counter matrices, and `game_states` | `analyze --no-plots`, `analyze --from-hf --no-plots` |
-| `train` | Train `DraftTransformer` and/or `DraftMLPModel` | `train --model both --rebuild`, `train --from-hf --rebuild` |
-| `pipeline` | Run the full pipeline (`scrap` → `analyze` → `train`) | `pipeline --patches 16.23 16.24 --no-plots --model both --rebuild` |
+| `train` | Train `v3` (default), `oracle`, `graphnet`, `transformer`, `mlp`, `both`, or `all` via `UnifiedTrainer` | `train --model v3 --rebuild`, `train --model all` |
+| `pipeline` | Run the full pipeline (`scrap` → `analyze` → `train`) | `pipeline --patches 16.23 16.24 --no-plots --model all --rebuild` |
 | `dev` | Start FastAPI backend **and** Vite frontend together (`Ctrl+C` stops both cleanly) | `dev`, `dev --port 8000` |
 | `backend` | Start only the FastAPI backend (Uvicorn) | `backend`, `backend --port 8080 --no-reload` |
 | `frontend` | Start only the React/Vite dev server (`app/frontend`) | `frontend` |
 | `test` | Run `pytest` (use `uv run test` if your shell resolves the `test` builtin) | `uv run test -v` |
 | `lint` | Check formatting (`black --check`) and style (`flake8`) | `lint`, `lint --fix` |
 | `clean` | Remove datasets, matrices, caches, and checkpoints (prompts for confirmation) | `clean --dry-run`, `clean --yes` |
-| `upload-hf` | Upload `mlp_model.pth` and `transformer_model.pth` to Hugging Face Hub | `upload-hf --repo-id user/lol-draft-models` |
+| `upload-hf` | Upload all registered `.pth` model checkpoints (`draftpilot_v3_model.pth`, `oracle_model.pth`, `synergy_graphnet_model.pth`, `sequence_transformer_model.pth`, `baseline_mlp_model.pth`) and `wr_ensemble.pt` to Hugging Face Hub | `upload-hf --repo-id user/lol-draft-models` |
 | `upload-dataset` | Consolidate JSON batches to Parquet and upload to HF Datasets | `upload-dataset --patches 16.23 16.24` |
 | `download-dataset` | Download a `.parquet` dataset from HF Datasets | `download-dataset --file latest.parquet` |
 

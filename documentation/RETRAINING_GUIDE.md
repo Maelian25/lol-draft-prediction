@@ -37,19 +37,19 @@ upload-dataset --patches 16.23 16.24
 
 ## 4. Train DraftV3 (recommended default model)
 
-`src/v3/` reads raw JSONs directly from `data/datasets/{EU,KR,US}/` and keeps exact per-pick roles, region, tier, patch, and clean-ban flags. It does not use legacy `game_states.parquet` or `TOURNAMENT_STEPS`.
+`src/training/dataset.py` and `src/training/features.py` read raw JSONs directly from `data/datasets/{EU,KR,US}/` and keep exact per-pick roles, region, tier, patch, and clean-ban flags. They power **all** registered models (`v3`, `oracle`, `graphnet`, `transformer`, `mlp`) and do not use legacy `game_states.parquet` or `TOURNAMENT_STEPS`.
 
 ```bash
 # Build data/v3/matches_v3.pt (stratified split, remakes <10min removed)
-.venv/bin/python -m src.v3.dataset
+.venv/bin/python -m src.training.dataset
 
 # Compute train-only priors, lane counters, role-pair synergies, and DDragon features
-.venv/bin/python -m src.v3.features
+.venv/bin/python -m src.training.features
 
 # Fit calibrated antisymmetric winrate ensemble (exact Leave-One-Out + OneHot-Role)
-.venv/bin/python -m src.v3.winrate_ensemble
+.venv/bin/python -m src.ML_models.winrate_ensemble
 
-# Train DraftV3Net via UnifiedTrainer (MPS, CUDA, or CPU) and export to app/backend/models/v3_model.pth
+# Train DraftV3Net via UnifiedTrainer (MPS, CUDA, or CPU) and export to app/backend/models/draftpilot_v3_model.pth
 .venv/bin/python -m src.training --model v3 --epochs 12 --batch-size 1024 --export-backend
 ```
 
@@ -57,16 +57,17 @@ Important training notes:
 - `src/training/common.py` uses `masked_label_smoothed_ce` so any label smoothing stays restricted to available champions instead of leaking loss onto `-1e4` masked logits.
 - Keep winrate evaluation on `data/v3/wr_ensemble.pt` (exact Leave-One-Out target encoding prevents rare-pair overfitting that inflates in-sample logloss).
 
-## 5. Retrain comparison models (DraftGraphNet, DraftTransformer, DraftMLP)
+## 5. Retrain all registered models (`oracle`, `graphnet`, `transformer`, `mlp`)
 
-All four models share `UnifiedTrainer` (`src/training/trainer.py`) and run side-by-side in the backend and UI.
+All five models share `UnifiedTrainer` (`src/training/trainer.py`) and run side-by-side in the backend and UI.
 
 ```bash
 # Optional: rebuild legacy synergy/counter matrices for telemetry and draft scores
 analyze --patches 16.23 16.24 --no-plots --rebuild
 
-# Train any model or all 4 through UnifiedTrainer
+# Train any model or all 5 through UnifiedTrainer
 train --model v3
+train --model oracle
 train --model graphnet
 train --model transformer
 train --model mlp
@@ -74,15 +75,16 @@ train --model all
 ```
 
 Exported checkpoints land in:
-- `app/backend/models/v3_model.pth` (plus `data/v3/wr_ensemble.pt`)
-- `app/backend/models/graphnet_model.pth`
-- `app/backend/models/transformer_model.pth`
-- `app/backend/models/mlp_model.pth`
+- `app/backend/models/draftpilot_v3_model.pth` (plus `data/v3/wr_ensemble.pt`)
+- `app/backend/models/oracle_model.pth`
+- `app/backend/models/synergy_graphnet_model.pth`
+- `app/backend/models/sequence_transformer_model.pth`
+- `app/backend/models/baseline_mlp_model.pth`
 
 ## 6. Publish models and datasets to Hugging Face Hub
 
 ```bash
-# Upload all available models (v3, graphnet, transformer, mlp) and wr_ensemble.pt
+# Upload all available models (v3, oracle, graphnet, transformer, mlp) and wr_ensemble.pt
 upload-hf --repo-id <your-user>/lol-draft-models
 
 # Upload consolidated dataset Parquet

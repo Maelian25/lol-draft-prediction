@@ -44,9 +44,9 @@ analyze --from-hf --no-plots
 train --from-hf your-user/lol-draft-dataset --model all --rebuild
 ```
 
-## 2. Upload all models and v3 artifacts (`upload-hf`)
+## 2. Upload all models and artifacts (`upload-hf`)
 
-`app/backend/upload_models_hf.py` uploads every available checkpoint (`v3_model.pth`, `graphnet_model.pth`, `transformer_model.pth`, `mlp_model.pth`) plus `data/v3/wr_ensemble.pt` to your Hugging Face model repo:
+`app/backend/upload_models_hf.py` uploads every available checkpoint registered in `src/training/registry.py` (`draftpilot_v3_model.pth`, `oracle_model.pth`, `synergy_graphnet_model.pth`, `sequence_transformer_model.pth`, `baseline_mlp_model.pth`) plus `data/v3/wr_ensemble.pt` to your Hugging Face model repo:
 
 ```bash
 upload-hf --repo-id your-user/lol-draft-models
@@ -55,6 +55,6 @@ upload-hf --repo-id your-user/lol-draft-models
 
 ## 3. Automatic download on another machine
 
-When `HF_MODEL_REPO` is set in `app/backend/.env` (or as an environment variable), the FastAPI backend automatically downloads missing checkpoints (`v3_model.pth`, `graphnet_model.pth`, `transformer_model.pth`, `mlp_model.pth`) and `wr_ensemble.pt` on startup into `app/backend/models/` and `data/v3/`.
+When `HF_MODEL_REPO` is set in `app/backend/.env` (or as an environment variable), the FastAPI backend automatically downloads missing checkpoints (`draftpilot_v3_model.pth`, `oracle_model.pth`, `synergy_graphnet_model.pth`, `sequence_transformer_model.pth`, `baseline_mlp_model.pth`) and `wr_ensemble.pt` on startup into `app/backend/models/` and `data/v3/`.
 
 For private repos, set `HF_TOKEN` alongside `HF_MODEL_REPO`. You can also point `MODEL_BASE_URL` at any direct HTTP mirror instead of Hugging Face.
