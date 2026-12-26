@@ -65,9 +65,9 @@ function loadInitialLang(): Lang {
 function loadInitialModelId(): number {
   try {
     const raw = Number(localStorage.getItem(MODEL_KEY))
-    return Number.isFinite(raw) && raw >= 1 ? raw : 3
+    return Number.isFinite(raw) && raw >= 1 ? raw : 4
   } catch {
-    return 3
+    return 4
   }
 }
 
@@ -448,6 +448,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       current_red_bans: draft.redBans.map((c) => (c ? String(c.id) : 'PAD')),
       blue_roles_available: blueRolesAvailable,
       red_roles_available: redRolesAvailable,
+      blue_pick_roles: draft.bluePicks.map((p) => (p.champion ? p.role : null)),
+      red_pick_roles: draft.redPicks.map((p) => (p.champion ? p.role : null)),
       step: stepForApi,
       next_phase: nextPhase,
       next_side: nextSide,

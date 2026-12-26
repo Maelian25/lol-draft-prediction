@@ -1,13 +1,8 @@
 # New Patch Retraining & Web App Guide
 
-This guide walks through refreshing datasets, rebuilding matrices, retraining models on a new League of Legends patch, and running the web application.
+How to refresh match data, rebuild priors and matrices, retrain DraftV3 and legacy models on a new patch, and start the web app.
 
-> **Important (model & pipeline compatibility):**  
-> `game_states.pt` stores `match_ids` (used by `GroupShuffleSplit` to prevent data leakage) and `target_winrate` normalized from Blue Side perspective, while `DraftTransformer` (`segment_embedding`, `ban_head`, `stats_proj`) and `DraftMLPModel` require matching feature shapes. Whenever you switch patches or update the architecture, **clean old checkpoints / `game_states.pt`** and pass **`--rebuild`**.
-
----
-
-## 1. Prepare Environment & `.env`
+## 1. Environment setup
 
 ```bash
 uv sync
@@ -15,119 +10,96 @@ source .venv/bin/activate
 cp .env.example .env
 ```
 
-Set `RIOT_API_KEY` in `.env` (renew every 24h for Riot Developer keys). Leave `DDRAGON_VERSION` empty to auto-fetch the latest Data Dragon patch, or pin a specific version (e.g. `16.24.1`).
+Set `RIOT_API_KEY` in `.env` (Riot developer keys expire every 24h). Leave `DDRAGON_VERSION` empty to pull the latest Data Dragon patch automatically, or pin a specific version such as `16.24.1`.
 
----
-
-## 2. Clean Old Data & Checkpoints
-
-Avoid mixing matches, matrices, or incompatible checkpoints from old patches:
+## 2. Clean old caches (optional when switching patches)
 
 ```bash
-# Preview what will be deleted
 clean --dry-run
-
-# Delete with interactive confirmation (or pass --yes)
 clean
 ```
 
-This cleans `data/datasets/*`, `data/representation/game_states.*`, `data/representation/champion_embeddings.parquet`, `data/representation/ddragon_champions_cache*.json`, `data/matrices/{counter,synergy}_matrix.parquet`, `data/MLP_checkpoints/*`, `data/TRANSFORMER_checkpoints/*`, and `app/backend/models/*.pth`.
+This removes old `data/datasets/*`, legacy `data/representation/game_states.*`, matrices, checkpoints, and `app/backend/models/*.pth`. Avoid mixing patches across major season changes or reworks.
 
----
+## 3. Scrape matches
 
-## 3. Scrape, Analyze & Retrain
-
-> **Multi-patch tip:** Combining **2 to 3 consecutive patches** (e.g. `16.23 16.24`) gives 2–3× more matches without diluting the current meta. Avoid mixing patches across major season changes or reworks.
-
-### Option A — One-command full pipeline
+Combining 2 to 3 consecutive patches (for example `16.23` and `16.24`) gives 2-3x more matches without diluting the meta.
 
 ```bash
-# Multi-patch (recommended)
-pipeline --patches 16.23 16.24 --since 2026-11-18 --no-plots --rebuild --model both
-
-# Single patch
-pipeline --patches 16.24 --since 2026-12-09 --no-plots --rebuild --model both
+scrap --patches 16.23 16.24 --since 2026-11-18
 ```
 
-### Option B — Step-by-step (recommended for long scrapes)
+Scraping is resumable after `Ctrl+C`. You can back up the consolidated Parquet snapshot to Hugging Face Datasets:
 
 ```bash
-# 1. Scrape matches (resumable if interrupted with Ctrl+C)
-scrap --patches 16.23 16.24 --since 2026-11-18
-
-# 2. (Optional) Export to Parquet & back up to Hugging Face Datasets
 upload-dataset --patches 16.23 16.24
+```
 
-# 3. Build synergy/counter matrices & game_states
+## 4. Train DraftV3 (recommended default model)
+
+`src/v3/` reads raw JSONs directly from `data/datasets/{EU,KR,US}/` and keeps exact per-pick roles, region, tier, patch, and clean-ban flags. It does not use legacy `game_states.parquet` or `TOURNAMENT_STEPS`.
+
+```bash
+# Build data/v3/matches_v3.pt (stratified split, remakes <10min removed)
+.venv/bin/python -m src.v3.dataset
+
+# Compute train-only priors, lane counters, role-pair synergies, and DDragon features
+.venv/bin/python -m src.v3.features
+
+# Fit calibrated antisymmetric winrate ensemble (exact Leave-One-Out + OneHot-Role)
+.venv/bin/python -m src.v3.winrate_ensemble
+
+# Train DraftV3Net (MPS, CUDA, or CPU) and export to app/backend/models/v3_model.pth
+.venv/bin/python -m src.v3.train --epochs 12 --batch-size 1024 --label-smoothing 0.0 --export-backend
+```
+
+Important training notes:
+- Keep `--label-smoothing 0.0` when logits are masked with `-1e4`; nonzero label smoothing adds phantom loss on unavailable champions.
+- Keep winrate evaluation on `data/v3/wr_ensemble.pt` (exact Leave-One-Out target encoding prevents rare-pair overfitting that inflates in-sample logloss).
+
+## 5. Retrain legacy models (DraftGraphNet, DraftTransformer, DraftMLP)
+
+All three legacy models still run alongside DraftV3 in the backend and UI.
+
+```bash
+# Build legacy matrices and game_states (from local JSONs or --from-hf)
 analyze --patches 16.23 16.24 --no-plots --rebuild
 
-# 4. Train DraftGraphNet (recommended), Transformer, or MLP (CUDA, Apple Silicon MPS, or CPU)
+# Train one or all legacy architectures
 train --model graphnet --rebuild
-# or train all three architectures
+train --model transformer --rebuild
+train --model mlp --rebuild
 train --patches 16.23 16.24 --model all --rebuild
 ```
 
-*(You can also skip steps 1–2 on another machine and run `train --from-hf --model both --rebuild` directly from Hugging Face.)*
-
-At the end of training, the best validation checkpoints (evaluated with leakage-free match-level split on `match_id`) are automatically exported to:
-- `app/backend/models/graphnet_model.pth` (DraftGraphNet — self-contained with Empirical-Bayes synergy/counter/role/anti-OTP buffers)
+Exported checkpoints land in:
+- `app/backend/models/v3_model.pth` (plus `data/v3/wr_ensemble.pt`)
+- `app/backend/models/graphnet_model.pth`
 - `app/backend/models/transformer_model.pth`
 - `app/backend/models/mlp_model.pth`
 
-### Monitor Training with TensorBoard
+## 6. Publish models and datasets to Hugging Face Hub
 
 ```bash
-.venv/bin/tensorboard --logdir runs
-```
-
----
-
-## 4. Publish Weights to Hugging Face Hub (Optional)
-
-```bash
-uv pip install huggingface_hub
+# Upload all available models (v3, graphnet, transformer, mlp) and wr_ensemble.pt
 upload-hf --repo-id <your-user>/lol-draft-models
+
+# Upload consolidated dataset Parquet
+upload-dataset --repo-id <your-user>/lol-draft-dataset --patches 16.23 16.24
 ```
 
-Then configure `HF_MODEL_REPO=<your-user>/lol-draft-models` in `app/backend/.env` (see `app/backend/.env.example`).
+Then set `HF_MODEL_REPO=<your-user>/lol-draft-models` in `app/backend/.env` so any fresh machine or deployment downloads weights and `wr_ensemble.pt` automatically on startup.
 
----
-
-## 5. Run the Web Application (Backend + Frontend)
-
-### All-in-one (recommended)
+## 7. Run the web app and tests
 
 ```bash
 dev
 ```
 
-- Starts FastAPI backend on `http://127.0.0.1:8000` (`--reload`).
-- Starts React/Vite frontend on `http://localhost:5173`.
-- Press `Ctrl+C` once to cleanly shut down both servers and their child processes.
-
-### Separately
+Run tests and linters:
 
 ```bash
-# Terminal 1 — FastAPI backend
-backend --port 8000
-
-# Terminal 2 — React/Vite frontend
-frontend
-```
-
-Open `http://localhost:5173` in your browser.
-
----
-
-## 6. Tests & Code Quality
-
-```bash
-# Run full test suite (backend + scraper + CLI + Hugging Face)
-uv run test -v
-
-# Check formatting (black) and linting (flake8)
+.venv/bin/pytest tests/test_v3.py tests/test_graph_net.py app/backend/tests/test_api.py -v
+npm --prefix app/frontend run build
 lint
-
-# Auto-format with black then check flake8
-lint --fix
 ```
