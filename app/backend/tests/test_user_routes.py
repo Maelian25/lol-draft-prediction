@@ -245,7 +245,7 @@ def test_drafts_crud_filter_and_pagination(user_env):
     b_resp = client_b.post("/me/drafts", json=_sample_draft_payload(client_id="b-1", source="arena_friend"))
     assert b_resp.status_code == 201
 
-    # List ordered by created_at DESC
+    # List ordered by created_at DESC and serialized with explicit UTC offset
     listed = client_a.get("/me/drafts")
     assert listed.status_code == 200
     list_body = listed.json()
@@ -256,6 +256,7 @@ def test_drafts_crud_filter_and_pagination(user_env):
         "c-ai-1",
         "c-live-1",
     ]
+    assert all(item["created_at"].endswith(("Z", "+00:00")) for item in list_body["items"])
 
     # Source filter updates items and total
     filtered = client_a.get("/me/drafts", params={"source": "live"})
@@ -334,7 +335,7 @@ def test_import_is_idempotent_and_allows_null_client_id(user_env):
     ]
     res_1 = client_a.post("/me/drafts/import", json={"drafts": batch_1})
     assert res_1.status_code == 200
-    assert res_1.json() == {"imported": 4, "skipped": 1, "total": 4}
+    assert res_1.json() == {"imported": 4, "skipped": 1, "skipped_limit": 0, "total": 4}
 
     # Re-import skips existing client_ids and imports new ones
     batch_2 = [
@@ -344,7 +345,7 @@ def test_import_is_idempotent_and_allows_null_client_id(user_env):
     ]
     res_2 = client_a.post("/me/drafts/import", json={"drafts": batch_2})
     assert res_2.status_code == 200
-    assert res_2.json() == {"imported": 1, "skipped": 2, "total": 5}
+    assert res_2.json() == {"imported": 1, "skipped": 2, "skipped_limit": 0, "total": 5}
 
     # Cross-user identical client_id is allowed
     res_b = client_b.post(
@@ -357,7 +358,7 @@ def test_import_is_idempotent_and_allows_null_client_id(user_env):
         },
     )
     assert res_b.status_code == 200
-    assert res_b.json() == {"imported": 2, "skipped": 0, "total": 2}
+    assert res_b.json() == {"imported": 2, "skipped": 0, "skipped_limit": 0, "total": 2}
 
 
 def test_max_drafts_per_user_and_payload_bounds_enforced(user_env, monkeypatch: pytest.MonkeyPatch):
@@ -388,13 +389,13 @@ def test_max_drafts_per_user_and_payload_bounds_enforced(user_env, monkeypatch: 
                 _sample_draft_payload(client_id="new-1"),  # imported (total=2)
                 _sample_draft_payload(client_id="new-1"),  # intra-batch duplicate -> skipped
                 _sample_draft_payload(client_id="new-2"),  # imported (total=3, cap reached)
-                _sample_draft_payload(client_id="new-3"),  # overflow -> skipped
-                _sample_draft_payload(client_id=None),  # overflow -> skipped
+                _sample_draft_payload(client_id="new-3"),  # overflow -> skipped_limit
+                _sample_draft_payload(client_id=None),  # overflow -> skipped_limit
             ]
         },
     )
     assert imp.status_code == 200
-    assert imp.json() == {"imported": 2, "skipped": 4, "total": 3}
+    assert imp.json() == {"imported": 2, "skipped": 2, "skipped_limit": 2, "total": 3}
     assert client.get("/me/drafts").json()["total"] == 3
 
     # Free one slot to verify validation rejections happen cleanly (422, not 409)

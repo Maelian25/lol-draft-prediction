@@ -17,6 +17,7 @@ from app.backend.config import get_settings
 from app.backend.db import get_db
 from app.backend.models_db import User, UserPreferences, UserSession
 from app.backend.security import (
+    _as_utc,
     clear_session_cookie,
     create_user_session,
     extract_client_ip,
@@ -50,6 +51,11 @@ class UserOut(BaseModel):
     created_at: datetime
     last_login_at: datetime | None
 
+    @field_validator("created_at", "last_login_at", mode="after")
+    @classmethod
+    def _ensure_utc(cls, value: datetime | None) -> datetime | None:
+        return _as_utc(value) if value is not None else None
+
 
 class PreferencesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -58,6 +64,11 @@ class PreferencesOut(BaseModel):
     theme: Literal["dark", "light"]
     selected_model_id: int
     updated_at: datetime
+
+    @field_validator("updated_at", mode="after")
+    @classmethod
+    def _ensure_utc(cls, value: datetime) -> datetime:
+        return _as_utc(value)
 
 
 class AuthResponse(BaseModel):

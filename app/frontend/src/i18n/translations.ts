@@ -124,6 +124,8 @@ export const TRANSLATIONS = {
     accountImportSub: 'Transfère tes drafts locales vers ton compte sans doublon.',
     accountImportBtn: 'Importer',
     accountImportSuccess: 'Drafts importées ({imported} ajoutée(s), {skipped} ignorée(s))',
+    accountImportCapReached:
+      'Limite de drafts atteinte ({imported} ajoutée(s), {skippedLimit} conservée(s) en local)',
     accountImportError: "Échec de l'import des drafts locales.",
     accountSecurityTitle: 'Sécurité du compte',
     accountChangePasswordBtn: 'Mettre à jour le mot de passe',
@@ -469,6 +471,8 @@ export const TRANSLATIONS = {
     accountImportSub: 'Merge your browser-saved drafts into your account without duplicates.',
     accountImportBtn: 'Import',
     accountImportSuccess: 'Drafts imported ({imported} added, {skipped} skipped)',
+    accountImportCapReached:
+      'Draft limit reached ({imported} added, {skippedLimit} kept locally)',
     accountImportError: 'Failed to import local drafts.',
     accountSecurityTitle: 'Account security',
     accountChangePasswordBtn: 'Update password',

@@ -8,6 +8,7 @@ from time import perf_counter
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 import torch
 
 from app.backend import routes_auth, routes_user
@@ -46,9 +47,15 @@ class DraftInput(BaseModel):
 async def lifespan(app: FastAPI):
     settings = get_settings()
     validate_production_settings(settings)
-    if not check_schema_ready(get_engine()):
+    try:
+        if not check_schema_ready(get_engine()):
+            logger.warning(
+                "Database schema is not initialized; run `alembic upgrade head` before using auth or draft endpoints."
+            )
+    except SQLAlchemyError as exc:
         logger.warning(
-            "Database schema is not initialized; run `alembic upgrade head` before using auth or draft endpoints."
+            "Database unavailable during startup check (%s); auth endpoints may fail until DB recovers.",
+            type(exc).__name__,
         )
 
     engine = DraftEngine(device=get_inference_device())

@@ -115,4 +115,6 @@ Keep `VITE_API_URL=/api` (the default) and proxy `/api/*` from your frontend hos
   }
   ```
 
-Only configure `CORS_ORIGINS=https://your-frontend-domain.com` if you intentionally make direct cross-origin requests instead of proxying `/api/*` same-origin.
+> **CSRF `Origin` check (`CORS_ORIGINS`) behind proxies**:
+> - **Same-host Nginx Docker Compose** (`proxy_set_header Host $http_host;` in `app/frontend/nginx.conf`) keeps `Origin` and `Host` identical and does **not** need `CORS_ORIGINS`.
+> - **Cross-host rewrites like Vercel** (`vercel.json` `/api/:path*` → Render/Railway backend) rewrite `Host` to the backend domain while the browser keeps `Origin: https://your-frontend-domain.com`, so you **must** set `CORS_ORIGINS=https://your-frontend-domain.com` on the backend (as well as for direct cross-origin API calls) or mutating `/auth/*` and `/me/*` requests fail with `403 CSRF origin rejected`.

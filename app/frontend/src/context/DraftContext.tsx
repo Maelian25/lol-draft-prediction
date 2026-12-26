@@ -913,6 +913,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     importingRef.current = true
     let totalImported = 0
     let totalSkipped = 0
+    let totalSkippedLimit = 0
     let totalProcessed = 0
     let offset = 0
 
@@ -922,41 +923,64 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         const res = await importDrafts(batch.map(dehydrateDraft))
         totalImported += res.imported
         totalSkipped += res.skipped
-        totalProcessed += res.total
+        totalSkippedLimit += res.skipped_limit
+        totalProcessed = res.total
         offset += batch.length
         if (userIdRef.current !== capturedUserId) {
-          const remaining = rawLocal.slice(offset)
-          if (remaining.length === 0) removeStorage(STORAGE_KEY)
-          else writeStorage(STORAGE_KEY, JSON.stringify(remaining))
-          setLocalDrafts(remaining)
+          if (totalSkippedLimit === 0) {
+            const remaining = rawLocal.slice(offset)
+            if (remaining.length === 0) removeStorage(STORAGE_KEY)
+            else writeStorage(STORAGE_KEY, JSON.stringify(remaining))
+            setLocalDrafts(remaining)
+          }
           return null
         }
       }
 
-      removeStorage(STORAGE_KEY)
-      setLocalDrafts([])
-      try {
-        const refreshed = await listDrafts({ limit: 200 })
-        if (userIdRef.current === capturedUserId) {
-          setServerDrafts(refreshed.items)
+      if (totalSkippedLimit === 0) {
+        removeStorage(STORAGE_KEY)
+        setLocalDrafts([])
+      }
+
+      if (totalSkippedLimit === 0 || totalImported > 0) {
+        try {
+          const refreshed = await listDrafts({ limit: 200 })
+          if (userIdRef.current === capturedUserId) {
+            setServerDrafts(refreshed.items)
+          }
+        } catch {
+          // Import succeeded; server list will catch up on next refresh
         }
-      } catch {
-        // Import succeeded; server list will catch up on next refresh
       }
 
       if (userIdRef.current === capturedUserId) {
-        flashToast(
-          TRANSLATIONS[langRef.current].accountImportSuccess
-            .replace('{imported}', String(totalImported))
-            .replace('{skipped}', String(totalSkipped))
-        )
+        if (totalSkippedLimit > 0) {
+          flashToast(
+            TRANSLATIONS[langRef.current].accountImportCapReached
+              .replace('{imported}', String(totalImported))
+              .replace('{skippedLimit}', String(totalSkippedLimit))
+          )
+        } else {
+          flashToast(
+            TRANSLATIONS[langRef.current].accountImportSuccess
+              .replace('{imported}', String(totalImported))
+              .replace('{skipped}', String(totalSkipped))
+          )
+        }
       }
-      return { imported: totalImported, skipped: totalSkipped, total: totalProcessed }
+      return {
+        imported: totalImported,
+        skipped: totalSkipped,
+        skipped_limit: totalSkippedLimit,
+        total: totalProcessed,
+      }
     } catch {
       if (offset > 0) {
-        const remaining = rawLocal.slice(offset)
-        writeStorage(STORAGE_KEY, JSON.stringify(remaining))
-        setLocalDrafts(remaining)
+        if (totalSkippedLimit === 0) {
+          const remaining = rawLocal.slice(offset)
+          writeStorage(STORAGE_KEY, JSON.stringify(remaining))
+          setLocalDrafts(remaining)
+        }
         if (userIdRef.current === capturedUserId) {
           try {
             const refreshed = await listDrafts({ limit: 200 })

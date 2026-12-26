@@ -17,6 +17,7 @@ from app.backend.db import get_db
 from app.backend.models_db import SavedDraft, User, UserPreferences, UserSession
 from app.backend.routes_auth import PreferencesOut
 from app.backend.security import (
+    _as_utc,
     get_current_session,
     require_json_content_type,
     verify_csrf_origin,
@@ -136,6 +137,11 @@ class SavedDraftOut(BaseModel):
     winrate_history_json: list[dict[str, Any]]
     created_at: datetime
 
+    @field_validator("created_at", mode="after")
+    @classmethod
+    def _ensure_utc(cls, value: datetime) -> datetime:
+        return _as_utc(value)
+
 
 class DraftListOut(BaseModel):
     items: list[SavedDraftOut]
@@ -145,6 +151,7 @@ class DraftListOut(BaseModel):
 class ImportDraftsOut(BaseModel):
     imported: int
     skipped: int
+    skipped_limit: int = 0
     total: int
 
 
@@ -297,6 +304,7 @@ def import_drafts(
 
     imported = 0
     skipped = 0
+    skipped_limit = 0
     total = current_count
     to_insert: list[SavedDraft] = []
 
@@ -305,7 +313,7 @@ def import_drafts(
             skipped += 1
             continue
         if total >= settings.max_drafts_per_user:
-            skipped += 1
+            skipped_limit += 1
             continue
         if item.client_id is not None:
             seen_client_ids.add(item.client_id)
@@ -321,7 +329,12 @@ def import_drafts(
             db.rollback()
             raise HTTPException(status_code=409, detail="Draft import conflict") from None
 
-    return ImportDraftsOut(imported=imported, skipped=skipped, total=total)
+    return ImportDraftsOut(
+        imported=imported,
+        skipped=skipped,
+        skipped_limit=skipped_limit,
+        total=total,
+    )
 
 
 @router.delete(

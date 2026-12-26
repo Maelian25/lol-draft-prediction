@@ -77,5 +77,6 @@ export interface DraftListResponse {
 export interface ImportDraftsResponse {
   imported: number
   skipped: number
+  skipped_limit: number
   total: number
 }

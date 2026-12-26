@@ -119,10 +119,13 @@ def test_register_login_me_logout_lifecycle(auth_env):
     assert reg_body["preferences"]["selected_model_id"] == 4
     assert reg_body["preferences"]["updated_at"]
 
-    # Authenticated /auth/me works
+    # Authenticated /auth/me works and serializes SQLite timestamps as explicit UTC
     me = client.get("/auth/me")
     assert me.status_code == 200
-    assert me.json()["user"]["id"] == reg_body["user"]["id"]
+    me_body = me.json()
+    assert me_body["user"]["id"] == reg_body["user"]["id"]
+    assert me_body["user"]["created_at"].endswith(("Z", "+00:00"))
+    assert me_body["preferences"]["updated_at"].endswith(("Z", "+00:00"))
     assert "password" not in me.text.lower()
 
     # If preferences row is missing, /auth/me cleanly recreates defaults
@@ -152,8 +155,11 @@ def test_register_login_me_logout_lifecycle(auth_env):
     token_2, _ = _extract_set_cookie(login_email)
     assert token_2 != token_1
     assert login_email.json()["user"]["last_login_at"] is not None
+    assert login_email.json()["user"]["last_login_at"].endswith(("Z", "+00:00"))
     assert "password" not in login_email.text.lower()
-    assert client.get("/auth/me").status_code == 200
+    me_after_login = client.get("/auth/me")
+    assert me_after_login.status_code == 200
+    assert me_after_login.json()["user"]["last_login_at"].endswith(("Z", "+00:00"))
 
     # Login with username (case-insensitive)
     user_client = auth_env()

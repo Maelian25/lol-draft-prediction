@@ -19,7 +19,7 @@ RUN uv pip install --system --no-cache \
       "torch" \
       "fastapi>=0.122.0" \
       "uvicorn[standard]>=0.38.0" \
-      "pydantic>=2.12.0" \
+      "pydantic[email]>=2.12.0" \
       "numpy>=2.3.0" \
       "pandas>=2.3.0" \
       "pyarrow>=22.0.0" \
