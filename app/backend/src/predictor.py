@@ -10,6 +10,7 @@ import torch
 from app.backend.src.utils import download_model_from_hub
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_graph_net import DraftGraphNet
+from src.ML_models.draft_oracle_net import DraftOracleNet
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.utils import expand_mask
 from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
@@ -22,6 +23,7 @@ TRAINING_CHECKPOINT_DIRS = {
     "mlp": ("data/MLP_checkpoints", "mlp"),
     "transformer": ("data/TRANSFORMER_checkpoints", "transformer"),
     "graphnet": ("data/GRAPHNET_checkpoints", "best_model"),
+    "oracle": ("data/ORACLE_checkpoints", "best_model"),
 }
 
 
@@ -213,6 +215,47 @@ def load_models(
             "weights_source": gn_source if gn_loaded else "untrained_fallback",
         }
     logger.info("DraftGraphNet model ready and registered under id 3")
+
+    # 4: DraftOracleNet v2 (Factorized Role-Expert + PMI Co-Occurrence)
+    or_ckpt, or_source = get_checkpoint("oracle", "./app/backend/models")
+    or_arch: Dict[str, Any] = {}
+    if or_ckpt:
+        try:
+            raw_ck = torch.load(or_ckpt, map_location="cpu", weights_only=False)
+            if isinstance(raw_ck, dict) and isinstance(raw_ck.get("architecture"), dict):
+                or_arch = raw_ck["architecture"]
+        except Exception:
+            pass
+
+    model_or = DraftOracleNet(
+        num_champions=num_champions,
+        num_roles=5,
+        d_emb=int(or_arch.get("d_emb", 128)),
+        hidden_dim=int(or_arch.get("hidden_dim", 384)),
+        num_blocks=int(or_arch.get("num_blocks", 3)),
+        dropout=float(or_arch.get("dropout", 0.28)),
+    )
+    or_loaded = False
+    if or_ckpt:
+        or_loaded = _load_state_dict(model_or, or_ckpt, device)
+        if or_loaded:
+            logger.info("DraftOracleNet checkpoint loaded from %s (%s)", or_ckpt, or_source)
+    if not or_loaded:
+        logger.warning("No DraftOracleNet weights loaded; using initialized fallback weights.")
+
+    model_or.to(device)
+    model_or.eval()
+    models[4] = model_or
+    if metadata_out is not None:
+        metadata_out[4] = {
+            "id": 4,
+            "key": "oracle",
+            "name": "DraftOracleNet",
+            "label": "Draft Oracle v2",
+            "weights_loaded": or_loaded,
+            "weights_source": or_source if or_loaded else "untrained_fallback",
+        }
+    logger.info("DraftOracleNet model ready and registered under id 4")
 
     return models
 
@@ -435,10 +478,32 @@ def predict_with_model(
     model: torch.nn.Module,
     tensors: Dict[str, torch.Tensor],
     otp_penalty: float = 0.18,
+    target_role: Optional[int] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Run inference with the given model and input tensors."""
     logger.debug("Running inference with model %s", model.__class__.__name__)
-    if isinstance(model, DraftGraphNet):
+    if isinstance(model, DraftOracleNet):
+        role_t = (
+            torch.tensor([target_role], dtype=torch.long, device=tensors["bp"].device)
+            if target_role is not None
+            else None
+        )
+        outputs = model(
+            tensors["X"],
+            tensors["bp"],
+            tensors["rp"],
+            tensors["bb"],
+            tensors["rb"],
+            tensors["champ_availability"],
+            tensors["blue_roles_available"],
+            tensors["red_roles_available"],
+            tensors["step"],
+            tensors["next_side"],
+            tensors["next_phase"],
+            target_role=role_t,
+            otp_penalty=otp_penalty,
+        )
+    elif isinstance(model, DraftGraphNet):
         outputs = model(
             tensors["X"],
             tensors["bp"],

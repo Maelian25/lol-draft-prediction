@@ -144,9 +144,11 @@ export function ModelsPage() {
           const sorted = [...res.runs].sort(
             (a, b) => (b.best_val_top10 ?? -1) - (a.best_val_top10 ?? -1)
           )
+          const bestOr = sorted.find((r) => r.family === 'oracle')
           const bestGn = sorted.find((r) => r.family === 'graphnet')
           const bestTf = sorted.find((r) => r.family === 'transformer')
           const bestMlp = sorted.find((r) => r.family === 'mlp')
+          if (bestOr) defaults.push(bestOr.run_name)
           if (bestGn) defaults.push(bestGn.run_name)
           if (bestTf) defaults.push(bestTf.run_name)
           if (bestMlp) defaults.push(bestMlp.run_name)
@@ -189,7 +191,10 @@ export function ModelsPage() {
       ...sortedRuns.filter((r) => !activeRunSet.has(r.run_name)),
     ]
     for (const run of prioritized) {
-      if (run.family === 'graphnet' && !used.has('var(--good)')) {
+      if (run.family === 'oracle' && !used.has('var(--red)')) {
+        map.set(run.run_name, 'var(--red)')
+        used.add('var(--red)')
+      } else if (run.family === 'graphnet' && !used.has('var(--good)')) {
         map.set(run.run_name, 'var(--good)')
         used.add('var(--good)')
       } else if (run.family === 'transformer' && !used.has('var(--blue)')) {
@@ -1073,13 +1078,15 @@ export function ModelsPage() {
                           <td>
                             <span
                               className={`pill ${
-                                run.family === 'graphnet'
-                                  ? 'good'
-                                  : run.family === 'transformer'
-                                    ? 'blue'
-                                    : run.family === 'mlp'
-                                      ? 'gold'
-                                      : ''
+                                run.family === 'oracle'
+                                  ? 'red'
+                                  : run.family === 'graphnet'
+                                    ? 'good'
+                                    : run.family === 'transformer'
+                                      ? 'blue'
+                                      : run.family === 'mlp'
+                                        ? 'gold'
+                                        : ''
                               }`}
                             >
                               {run.family}

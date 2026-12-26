@@ -64,6 +64,7 @@ class DraftInput(BaseModel):
     step: int = Field(default=0, ge=0, le=19)
     next_phase: int = Field(default=0, ge=0, le=1)
     next_side: int = Field(default=1, ge=0, le=1)
+    target_role: int | None = Field(default=None, ge=0, le=4)
 
 
 @asynccontextmanager
@@ -196,7 +197,7 @@ async def predict_draft(data: DraftInput):
 
         try:
             champ_logits, role_logits, wr_logits = predictor.predict_with_model(
-                model, tensors
+                model, tensors, target_role=data.target_role
             )
         except Exception as e:
             logger.error(f"Model prediction failed: {str(e)}", exc_info=True)

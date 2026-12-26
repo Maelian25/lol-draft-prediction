@@ -93,11 +93,13 @@ export function TopNav() {
                 className={`status-dot ${activeModel.weights_loaded ? '' : 'warn'}`}
               />
               <span>
-                {activeModel.key === 'graphnet'
-                  ? 'GraphNet'
-                  : activeModel.key === 'transformer'
-                    ? 'Transformer'
-                    : 'MLP'}
+                {activeModel.key === 'oracle'
+                  ? 'Oracle v2'
+                  : activeModel.key === 'graphnet'
+                    ? 'GraphNet'
+                    : activeModel.key === 'transformer'
+                      ? 'Transformer'
+                      : 'MLP'}
               </span>
             </NavLink>
           )}

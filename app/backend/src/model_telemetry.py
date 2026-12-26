@@ -134,6 +134,8 @@ def _read_checkpoint_info(ckpt_path: str) -> dict[str, Any]:
 
 def _infer_run_family(run_name: str) -> str:
     lower = run_name.lower()
+    if "oracle" in lower:
+        return "oracle"
     if "graphnet" in lower or "graph" in lower:
         return "graphnet"
     if "transformer" in lower:
@@ -385,6 +387,17 @@ def _extract_architecture(
             "edge_types": 7,
             "winrate_head": "end-to-end antisymmetric",
             "pick_head": "role-gated prototype + pairwise syn/cnt",
+        }
+
+    if model_key == "oracle":
+        return {
+            "d_emb": int(getattr(model, "d_emb", 128)),
+            "hidden_dim": int(getattr(model, "hidden_dim", 384)),
+            "num_blocks": int(getattr(model, "num_blocks", 3)),
+            "dropout": float(getattr(model, "dropout_rate", 0.28)),
+            "factorization": "sum_r P(r|draft) * P(c|draft,r)",
+            "priors": "Role + Ally/Enemy/Ban PMI + EB Syn/Cnt",
+            "winrate_head": "calibrated antisymmetric LogReg",
         }
 
     return {"num_champions": num_champions}

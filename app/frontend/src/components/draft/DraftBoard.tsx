@@ -62,6 +62,7 @@ function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: strin
 
 function shortModelLabel(label: string): string {
   const lower = label.toLowerCase()
+  if (lower.includes('oracle')) return 'Oracle v2'
   if (lower.includes('graph')) return 'GraphNet'
   if (lower.includes('transformer')) return 'Transformer'
   if (lower.includes('mlp')) return 'MLP'
@@ -82,6 +83,8 @@ export function DraftBoard({ variant }: DraftBoardProps) {
     models,
     selectedModelId,
     setSelectedModelId,
+    targetRole,
+    setTargetRole,
     compareMode,
     mode,
     aiSimRunning,
@@ -118,7 +121,11 @@ export function DraftBoard({ variant }: DraftBoardProps) {
   const searchRef = useRef<HTMLInputElement>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [activeClass, setActiveClass] = useState<string>('All')
-  const [activeRole, setActiveRole] = useState<RoleIndex | 'all'>('all')
+  const activeRole: RoleIndex | 'all' = targetRole ?? 'all'
+  const setActiveRole = (val: RoleIndex | 'all' | ((cur: RoleIndex | 'all') => RoleIndex | 'all')) => {
+    const next = typeof val === 'function' ? val(activeRole) : val
+    setTargetRole(next === 'all' ? null : next)
+  }
   const [lockRole, setLockRole] = useState<RoleIndex | null>(null)
   const [openRoleMenu, setOpenRoleMenu] = useState<{ side: Side; idx: number } | null>(null)
   const [sortBy, setSortBy] = useState<'ai' | 'az'>('ai')

@@ -2,7 +2,7 @@
 
 A machine learning pipeline and web application to predict optimal champion picks, bans, and win probabilities during League of Legends Ranked SoloQ drafts.
 
-The project collects high-ELO match data (Challenger, Grandmaster, Master across EU, KR, and US), computes champion synergy/counter matrices and draft states, trains three PyTorch architectures (**DraftGraphNet**, **DraftTransformer**, and **DraftMLP**), and serves live recommendations through a **FastAPI** backend and **React + Vite** 5-page frontend (`DraftPilot`).
+The project collects high-ELO match data (Challenger, Grandmaster, Master across EU, KR, and US), computes champion synergy/counter/PMI matrices and draft states, trains four PyTorch architectures (**DraftOracleNet v2**, **DraftGraphNet**, **DraftTransformer**, and **DraftMLP**), and serves live recommendations through a **FastAPI** backend and **React + Vite** 5-page frontend (`DraftPilot`).
 
 ---
 
@@ -17,8 +17,8 @@ src/
   pipeline/                    # Scraping, analysis, and training orchestration
   data_scrapping/              # Riot API dataset extractor & atomic resume state
   analysis/                    # EDA, champion stats, synergy/counter matrices
-  ML_models/                   # DraftGraphNet (GNN), DraftTransformer, DraftMLP, Bradley-Terry
-  ML_training/                 # Cleaned graph_data, train_graph_net, datasets, and TrainerClass
+  ML_models/                   # DraftOracleNet v2, DraftGraphNet (GNN), DraftTransformer, DraftMLP
+  ML_training/                 # oracle_data/train_oracle_net, graph_data/train_graph_net, TrainerClass
   utils/                       # Riot rate limiter, Data Dragon helper, HF Parquet sync
 app/
   backend/                     # FastAPI inference API, tests, and HF model uploader

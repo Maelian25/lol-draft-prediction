@@ -25,6 +25,7 @@ export interface PredictPayload {
   step: number
   next_phase: number
   next_side: number
+  target_role?: number | null
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {

@@ -70,6 +70,7 @@ train --patches 16.23 16.24 --model all --rebuild
 *(You can also skip steps 1–2 on another machine and run `train --from-hf --model both --rebuild` directly from Hugging Face.)*
 
 At the end of training, the best validation checkpoints (evaluated with leakage-free match-level split on `match_id`) are automatically exported to:
+- `app/backend/models/oracle_model.pth` (DraftOracleNet v2 — factorized role experts + PMI + calibrated antisymmetric WR)
 - `app/backend/models/graphnet_model.pth` (DraftGraphNet — self-contained with Empirical-Bayes synergy/counter/role/anti-OTP buffers)
 - `app/backend/models/transformer_model.pth`
 - `app/backend/models/mlp_model.pth`

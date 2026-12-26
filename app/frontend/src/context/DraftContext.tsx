@@ -65,9 +65,9 @@ function loadInitialLang(): Lang {
 function loadInitialModelId(): number {
   try {
     const raw = Number(localStorage.getItem(MODEL_KEY))
-    return Number.isFinite(raw) && raw >= 1 ? raw : 3
+    return Number.isFinite(raw) && raw >= 1 ? raw : 4
   } catch {
-    return 3
+    return 4
   }
 }
 
@@ -142,6 +142,8 @@ interface DraftContextValue {
   device: string
   selectedModelId: number
   setSelectedModelId: (id: number) => void
+  targetRole: RoleIndex | null
+  setTargetRole: (r: RoleIndex | null) => void
   compareMode: boolean
   setCompareMode: (v: boolean) => void
 
@@ -222,6 +224,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [models, setModels] = useState<ModelInfo[]>([])
   const [device, setDevice] = useState('cpu')
   const [selectedModelId, setSelectedModelId] = useState<number>(loadInitialModelId)
+  const [targetRole, setTargetRole] = useState<RoleIndex | null>(null)
   const [compareMode, setCompareMode] = useState(false)
 
   const [mode, setModeState] = useState<DraftMode>('solo')
@@ -451,6 +454,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       step: stepForApi,
       next_phase: nextPhase,
       next_side: nextSide,
+      target_role: currentStep?.phase === 'pick' ? targetRole : null,
     }
 
     let cancelled = false
@@ -498,6 +502,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   }, [
     draft,
     selectedModelId,
+    targetRole,
     compareMode,
     activeSurface,
     models,
@@ -880,6 +885,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     device,
     selectedModelId,
     setSelectedModelId,
+    targetRole,
+    setTargetRole,
     compareMode,
     setCompareMode,
     mode,
