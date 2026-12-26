@@ -24,6 +24,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from src.ML_models.base import BaseDraftModel
 from src.v3.features import ROLE_PAIRS
 
 
@@ -63,7 +64,7 @@ class SwiGLUBlock(nn.Module):
         return x
 
 
-class DraftV3Net(nn.Module):
+class DraftV3Net(BaseDraftModel):
     def __init__(
         self,
         num_champions: int = 173,
@@ -517,3 +518,59 @@ class DraftV3Net(nn.Module):
             "wr_logit": wr_logit,
             "wr_stats": wr_stats,
         }
+
+    # ---- BaseDraftModel polymorphic overrides ----
+
+    def _call_batch(self, batch: Dict[str, torch.Tensor], compute_wr: bool) -> Dict[str, torch.Tensor]:
+        return self(
+            batch["blue_by_role"],
+            batch["red_by_role"],
+            batch["bans"],
+            batch["target_side"],
+            batch["target_role"],
+            patch=batch.get("patch"),
+            region=batch.get("region"),
+            tier=batch.get("tier"),
+            compute_wr=compute_wr,
+        )
+
+    def forward_pick_batch(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+        out = self._call_batch(batch, compute_wr=False)
+        return out["pick_logits"], out["role_logits"]
+
+    def forward_ban_batch(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
+        return self._call_batch(batch, compute_wr=False)["ban_logits"]
+
+    def forward_wr_batch(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
+        return self._call_batch(batch, compute_wr=True)["wr_logit"]
+
+    def predict_api(
+        self,
+        tensors: Dict[str, torch.Tensor],
+        *,
+        otp_penalty: float = 0.18,
+        wr_boost: float = 0.12,
+        target_role: Optional[int] = None,
+        blue_pick_roles: Optional[list[Optional[int]]] = None,
+        red_pick_roles: Optional[list[Optional[int]]] = None,
+        wr_ensemble: Optional[Dict[str, torch.Tensor]] = None,
+        **kwargs,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        from src.v3.inference import predict_v3
+
+        return predict_v3(
+            model=self,
+            blue_picks=tensors["bp"].squeeze(0).tolist(),
+            red_picks=tensors["rp"].squeeze(0).tolist(),
+            blue_bans=tensors["bb"].squeeze(0).tolist(),
+            red_bans=tensors["rb"].squeeze(0).tolist(),
+            next_side=int(tensors["next_side"].squeeze().item()),
+            next_phase=int(tensors["next_phase"].squeeze().item()),
+            target_role=target_role,
+            blue_pick_roles=blue_pick_roles,
+            red_pick_roles=red_pick_roles,
+            otp_penalty=otp_penalty,
+            wr_boost=wr_boost,
+            wr_ensemble=wr_ensemble,
+            device=str(tensors["bp"].device),
+        )

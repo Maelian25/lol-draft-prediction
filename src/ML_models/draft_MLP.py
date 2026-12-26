@@ -1,7 +1,7 @@
 import math
 import torch
 import torch.nn as nn
-from src.ML_models.utils import head_mlp
+from src.ML_models.base import LegacyTupleDraftModel, head_mlp
 from src.utils.logger_config import get_logger
 
 
@@ -41,7 +41,7 @@ class ResidualBlock(nn.Module):
         return output
 
 
-class DraftMLPModel(nn.Module):
+class DraftMLPModel(LegacyTupleDraftModel):
     """
     MLP Model using only linear layers
 
@@ -68,6 +68,7 @@ class DraftMLPModel(nn.Module):
         self.mode = mode
         self.team_size = num_roles
         self.num_champions = num_champions
+        self.pad_idx = num_champions
         self.embed_size = embed_size
         self.step_embed_size = step_embed_size
         self.side_embed_size = step_embed_size
@@ -196,7 +197,7 @@ class DraftMLPModel(nn.Module):
         winrate = self.wr_head(self.wr_dropout(torch.cat([out, wr_stats], dim=1)))
 
         champ_logits = torch.where(phase.unsqueeze(1) == 1, pick_logits, ban_logits)
-        champ_logits = self.__apply_mask(champ_logits, champ_mask)
+        champ_logits = self.apply_mask(champ_logits, champ_mask)
 
         role_mask = torch.where(
             side == 1,
@@ -204,7 +205,7 @@ class DraftMLPModel(nn.Module):
             r_role_mask,
         )
 
-        role_logits = self.__apply_mask(role_logits, role_mask)
+        role_logits = self.apply_mask(role_logits, role_mask)
 
         return champ_logits, role_logits, winrate
 
@@ -240,11 +241,3 @@ class DraftMLPModel(nn.Module):
         counts = valid.sum(dim=1).clamp(min=1.0)
         mean_pool = sum_pool / counts
         return torch.cat([sum_pool, mean_pool], dim=1)
-
-    def __apply_mask(self, logits: torch.Tensor, mask: torch.Tensor):
-
-        unavailable = mask == 0
-
-        logits = logits.masked_fill(unavailable, -1.0e9)
-
-        return logits

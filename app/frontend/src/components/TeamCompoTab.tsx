@@ -2,9 +2,8 @@ import { AlertTriangle, CheckCircle2, Shield } from 'lucide-react'
 import { useMemo } from 'react'
 import type { TranslationDict } from '../i18n/translations'
 import type { DraftScores, DraftState, WinratePoint } from '../types/draft'
-import { analyzeTeamProfile } from '../utils/draftAnalytics'
+import { CHAMPION_CLASSES, analyzeTeamProfile } from '../utils/draftAnalytics'
 
-const CLASSES = ['Fighter', 'Tank', 'Mage', 'Assassin', 'Marksman', 'Support']
 const SHORT_CLS: Record<string, string> = {
   Fighter: 'FGT',
   Tank: 'TNK',
@@ -57,14 +56,13 @@ export function TeamCompoTab({
   const blueTags = countTags(draft.bluePicks)
   const redTags = countTags(draft.redPicks)
 
-  // Radar geometry (6 axes)
   const cx = 110
   const cy = 86
   const maxR = 58
   const maxTagCount = 3.5
 
   const polarPoint = (axisIdx: number, radius: number) => {
-    const angle = -Math.PI / 2 + (axisIdx * 2 * Math.PI) / CLASSES.length
+    const angle = -Math.PI / 2 + (axisIdx * 2 * Math.PI) / CHAMPION_CLASSES.length
     return {
       x: cx + Math.cos(angle) * radius,
       y: cy + Math.sin(angle) * radius,
@@ -72,7 +70,7 @@ export function TeamCompoTab({
   }
 
   const buildPolygon = (tags: Map<string, number>) =>
-    CLASSES.map((cls, i) => {
+    CHAMPION_CLASSES.map((cls, i) => {
       const val = Math.min(maxTagCount, tags.get(cls) ?? 0)
       const r = 6 + (val / maxTagCount) * (maxR - 6)
       const pt = polarPoint(i, r)
@@ -80,12 +78,11 @@ export function TeamCompoTab({
     }).join(' ')
 
   const buildRing = (ratio: number) =>
-    CLASSES.map((_, i) => {
+    CHAMPION_CLASSES.map((_, i) => {
       const pt = polarPoint(i, maxR * ratio)
       return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`
     }).join(' ')
 
-  // Find pick with largest single-step blue winrate delta
   let bestSwing: { label: string; delta: number } | null = null
   for (let i = 1; i < winrateHistory.length; i++) {
     const delta = winrateHistory[i].blueWinrate - winrateHistory[i - 1].blueWinrate
@@ -102,7 +99,6 @@ export function TeamCompoTab({
 
   return (
     <div className="compo-tab">
-      {/* 6-Axis Tactical Radar */}
       <div className="compo-section radar-card">
         <div className="compo-head">
           <span>{t.compoRadar}</span>
@@ -121,7 +117,7 @@ export function TeamCompoTab({
               strokeWidth="1"
             />
           ))}
-          {CLASSES.map((cls, i) => {
+          {CHAMPION_CLASSES.map((cls, i) => {
             const end = polarPoint(i, maxR)
             const lbl = polarPoint(i, maxR + 15)
             return (
@@ -167,7 +163,6 @@ export function TeamCompoTab({
         </svg>
       </div>
 
-      {/* Physical / Magic Damage & Frontline Split */}
       <div className="compo-section">
         <div className="compo-head">
           <span>{t.compoDamageSplit}</span>
@@ -187,10 +182,7 @@ export function TeamCompoTab({
               </span>
             </div>
             <div className="dmg-mix-track">
-              <div
-                className="dmg-mix-ad"
-                style={{ width: `${prof.physicalPct}%` }}
-              />
+              <div className="dmg-mix-ad" style={{ width: `${prof.physicalPct}%` }} />
               <div className="dmg-mix-ap" style={{ width: `${prof.magicPct}%` }} />
             </div>
             {prof.alerts.length > 0 && (
@@ -221,7 +213,7 @@ export function TeamCompoTab({
         </div>
 
         <div className="compo-rows">
-          {CLASSES.map((cls) => {
+          {CHAMPION_CLASSES.map((cls) => {
             const b = blueTags.get(cls) ?? 0
             const r = redTags.get(cls) ?? 0
             const maxVal = 4

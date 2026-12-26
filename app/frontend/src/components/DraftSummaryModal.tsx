@@ -1,4 +1,15 @@
-import { Check, Copy, Download, FastForward, Link2, Pause, Play, RotateCcw, Trophy, X } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  Download,
+  FastForward,
+  Link2,
+  Pause,
+  Play,
+  RotateCcw,
+  Trophy,
+  X,
+} from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import type { TranslationDict } from '../i18n/translations'
@@ -10,6 +21,7 @@ import {
   type SeriesFormat,
   type WinratePoint,
 } from '../types/draft'
+import { downloadJson, encodeDraftToHash } from '../utils/draftAnalytics'
 import { RoleIcon } from './RoleIcon'
 import { WinrateChart } from './WinrateChart'
 
@@ -66,21 +78,16 @@ export function DraftSummaryModal({
         timeline: winrateHistory,
       }
     }
-    const bluePicks = draft.bluePicks.map((p, i) => {
-      const seq = DRAFT_SEQUENCE.find(
-        (d) => d.side === 'blue' && d.phase === 'pick' && d.slotIndex === i
-      )
-      return seq && seq.step < replayStep ? p : { champion: null, role: null }
-    })
-    const redPicks = draft.redPicks.map((p, i) => {
-      const seq = DRAFT_SEQUENCE.find(
-        (d) => d.side === 'red' && d.phase === 'pick' && d.slotIndex === i
-      )
-      return seq && seq.step < replayStep ? p : { champion: null, role: null }
-    })
+    const filterTeamPicks = (side: 'blue' | 'red', picks: DraftState['bluePicks']) =>
+      picks.map((p, i) => {
+        const seq = DRAFT_SEQUENCE.find(
+          (d) => d.side === side && d.phase === 'pick' && d.slotIndex === i
+        )
+        return seq && seq.step < replayStep ? p : { champion: null, role: null }
+      })
     return {
-      bluePicks,
-      redPicks,
+      bluePicks: filterTeamPicks('blue', draft.bluePicks),
+      redPicks: filterTeamPicks('red', draft.redPicks),
       timeline: winrateHistory.slice(0, replayStep),
     }
   }, [draft, winrateHistory, replayStep])
@@ -103,7 +110,6 @@ export function DraftSummaryModal({
             : `- P${i + 1}: —`
         )
         .join('\n')
-
     const fmtBans = (bans: DraftState['blueBans']) =>
       bans.map((b) => b?.name ?? '—').join(', ')
 
@@ -128,23 +134,16 @@ export function DraftSummaryModal({
   }
 
   const handleCopyShareLink = async () => {
-    const compact = {
-      s: draft.step,
-      bb: draft.blueBans.map((c) => c?.id ?? null),
-      rb: draft.redBans.map((c) => c?.id ?? null),
-      bp: draft.bluePicks.map((p) => (p.champion ? [p.champion.id, p.role] : null)),
-      rp: draft.redPicks.map((p) => (p.champion ? [p.champion.id, p.role] : null)),
-    }
-    const encoded = btoa(JSON.stringify(compact))
-    const url = `${window.location.origin}${window.location.pathname}#draft=${encoded}`
-    window.history.replaceState(null, '', `#draft=${encoded}`)
+    const hash = encodeDraftToHash(draft)
+    const url = `${window.location.origin}${window.location.pathname}${hash}`
+    window.history.replaceState(null, '', hash)
     await navigator.clipboard.writeText(url)
     setLinkCopied(true)
     setTimeout(() => setLinkCopied(false), 1800)
   }
 
   const handleDownloadJson = () => {
-    const payload = {
+    downloadJson('lol-draft-summary.json', {
       blue_winrate: blueWr,
       red_winrate: redWr,
       blue_bans: draft.blueBans.map((b) => b?.name ?? null),
@@ -163,16 +162,7 @@ export function DraftSummaryModal({
         blue_winrate: pt.blueWinrate,
         champion: pt.champion?.name ?? null,
       })),
-    }
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
     })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'lol-draft-summary.json'
-    a.click()
-    URL.revokeObjectURL(url)
   }
 
   return (

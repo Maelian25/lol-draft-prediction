@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { FastForward, Loader2, Sparkles } from 'lucide-react'
+import type { TranslationDict } from '../../i18n/translations'
 import {
   ROLE_LABELS,
   type Champion,
@@ -7,19 +8,14 @@ import {
   type DraftStep,
   type ModelInfo,
   type PredictionResponse,
-  type RoleIndex,
 } from '../../types/draft'
-import type { TranslationDict } from '../../i18n/translations'
-import { shortModelLabel } from '../../utils/draftAnalytics'
+import {
+  ROLES_LIST,
+  extractRecommendations,
+  shortModelLabel,
+  type RecommendationItem,
+} from '../../utils/draftAnalytics'
 import { RoleIcon } from '../RoleIcon'
-
-const ROLES_LIST: RoleIndex[] = [0, 1, 2, 3, 4]
-
-interface RecommendationItem {
-  champion: Champion
-  rank: number
-  prob: number
-}
 
 interface AdvisorRailProps {
   t: TranslationDict
@@ -69,32 +65,25 @@ export function AdvisorRail({
   onSkipBans,
 }: AdvisorRailProps) {
   const renderCompareColumn = (label: string, res: PredictionResponse) => {
-    const items: { champion: Champion; prob: number }[] = []
-    for (const r of res.recommendations ?? []) {
-      if (usedChampionIds.has(r.champion_id)) continue
-      const c = championsById.get(r.champion_id)
-      if (!c) continue
-      items.push({ champion: c, prob: r.probability })
-      if (items.length === 4) break
-    }
+    const items = extractRecommendations(res, usedChampionIds, championsById, 4)
     return (
       <div className="ai-compare-col">
         <div className="ai-compare-col-title">{shortModelLabel(label)}</div>
-        {items.map((item, idx) => (
+        {items.map(({ champion, rank, prob }) => (
           <button
-            key={item.champion.id}
+            key={champion.id}
             type="button"
-            className={`ai-compare-item ${idx === 0 ? 'is-top1' : ''}`}
+            className={`ai-compare-item ${rank === 1 ? 'is-top1' : ''}`}
             disabled={!currentStep || isAiTurn}
-            onClick={() => onCommitChampion(item.champion)}
-            onMouseEnter={() => onHoverChampion(item.champion)}
+            onClick={() => onCommitChampion(champion)}
+            onMouseEnter={() => onHoverChampion(champion)}
             onMouseLeave={() => onHoverChampion(null)}
           >
-            <img src={item.champion.image_url} alt={item.champion.name} />
+            <img src={champion.image_url} alt={champion.name} />
             <div className="ai-compare-info">
-              <span className="ai-compare-name">{item.champion.name}</span>
+              <span className="ai-compare-name">{champion.name}</span>
               <span className="ai-compare-pct">
-                #{idx + 1} · {(item.prob * 100).toFixed(1)}%
+                #{rank} · {(prob * 100).toFixed(1)}%
               </span>
             </div>
           </button>

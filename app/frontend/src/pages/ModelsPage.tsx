@@ -7,12 +7,7 @@ import {
   Database,
   RefreshCw,
 } from 'lucide-react'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getModelsOverview } from '../api/client'
 import {
   ModelsCurvesPanel,
@@ -20,6 +15,7 @@ import {
   type MetricOption,
 } from '../components/ModelsCurvesPanel'
 import { useDraft } from '../context/DraftContext'
+import type { Lang, TranslationDict } from '../i18n/translations'
 import type {
   ModelDetailOverview,
   ModelsOverviewResponse,
@@ -55,7 +51,10 @@ const RUN_COLORS = [
   '#38bdf8',
 ]
 
-function mergeSpecKeys(models: ModelDetailOverview[], field: 'architecture' | 'hyperparameters'): string[] {
+function mergeSpecKeys(
+  models: ModelDetailOverview[],
+  field: 'architecture' | 'hyperparameters'
+): string[] {
   const keys: string[] = []
   const seen = new Set<string>()
   for (const m of models) {
@@ -67,6 +66,175 @@ function mergeSpecKeys(models: ModelDetailOverview[], field: 'architecture' | 'h
     }
   }
   return keys
+}
+
+interface ModelHeroCardProps {
+  model: ModelDetailOverview
+  isLeader: boolean
+  lang: Lang
+  t: TranslationDict
+}
+
+function ModelHeroCard({ model, isLeader, lang, t }: ModelHeroCardProps) {
+  const subTiles = [
+    { label: t.modelsValTop5, value: formatPct(model.best_metrics.val_top5, 2) },
+    { label: t.modelsValTop1, value: formatPct(model.best_metrics.val_top1, 2) },
+    { label: t.modelsRoleAcc, value: formatPct(model.best_metrics.val_role_acc, 2) },
+    { label: t.modelsLateWr, value: formatPct(model.best_metrics.val_wr_acc_late, 2) },
+    { label: t.modelsValLoss, value: formatLoss(model.best_metrics.val_loss) },
+    {
+      label: 'Late WR MAE',
+      value:
+        model.best_metrics.val_wr_mae_late !== null
+          ? model.best_metrics.val_wr_mae_late.toFixed(4)
+          : '—',
+    },
+  ]
+
+  return (
+    <article className={`md-model-card ${isLeader ? 'leader' : ''}`}>
+      <div className="md-model-top">
+        <div style={{ minWidth: 0 }}>
+          <h2 className="md-model-name">{model.name}</h2>
+          <div className="md-model-run">{model.active_run ?? model.weights_source}</div>
+        </div>
+
+        <div className="md-model-pills">
+          {isLeader && (
+            <span className="pill gold">
+              <Crown size={12} />
+              <span>{lang === 'fr' ? 'En tête' : 'Leader'}</span>
+            </span>
+          )}
+          <span className={`pill ${model.weights_loaded ? 'good' : 'warn'}`}>
+            {model.weights_loaded ? t.trained : t.untrained}
+          </span>
+          <span className="pill mono">{model.weights_source}</span>
+        </div>
+      </div>
+
+      <div className="md-scoreboard">
+        <div className="md-hero-metric">
+          <span className="pg-kpi-label">{t.modelsValTop10}</span>
+          <strong className="md-hero-num">
+            {formatPct(model.best_metrics.val_top10, 2)}
+          </strong>
+        </div>
+
+        <div className="md-hero-meta">
+          <span title={`${model.trainable_params.toLocaleString()} params`}>
+            {t.modelsParams}:{' '}
+            <strong className="mono" style={{ color: 'var(--ink)' }}>
+              {formatParams(model.trainable_params)}
+            </strong>
+          </span>
+          <span>
+            {t.modelsBestEpoch}:{' '}
+            <strong className="mono" style={{ color: 'var(--ink)' }}>
+              {model.best_epoch !== null ? `E${model.best_epoch}` : '—'}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      <div className="md-sub-metrics">
+        {subTiles.map((tile) => (
+          <div key={tile.label} className="md-sub-tile">
+            <span className="pg-kpi-label">{tile.label}</span>
+            <strong>{tile.value}</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="md-ckpt-row">
+        <span>
+          {t.modelsCheckpoint}: {model.checkpoint_file ?? '—'}
+        </span>
+        <span>
+          {model.checkpoint_size_mb !== null
+            ? `${model.checkpoint_size_mb.toFixed(1)} MB`
+            : '—'}
+        </span>
+      </div>
+    </article>
+  )
+}
+
+interface SpecComparisonTableProps {
+  title: string
+  keys: string[]
+  models: ModelDetailOverview[]
+  field: 'architecture' | 'hyperparameters'
+  settingLabel: string
+}
+
+function SpecComparisonTable({
+  title,
+  keys,
+  models,
+  field,
+  settingLabel,
+}: SpecComparisonTableProps) {
+  return (
+    <div className="panel">
+      <h2 className="pg-section-title">{title}</h2>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="md-kv-table">
+          <thead>
+            <tr>
+              <th>{settingLabel}</th>
+              {models.map((m) => (
+                <th key={m.id}>{m.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k}>
+                <td>{k}</td>
+                {models.map((m) => (
+                  <td key={m.id} className="val">
+                    {formatKVValue(m[field][k])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+interface DistributionBarsProps {
+  title: string
+  entries: [string, number][]
+  fillClass?: string
+}
+
+function DistributionBars({ title, entries, fillClass = '' }: DistributionBarsProps) {
+  const maxCount = Math.max(1, ...entries.map((e) => e[1]))
+  return (
+    <div>
+      <h3 className="pg-section-sub" style={{ fontWeight: 600, color: 'var(--ink-2)' }}>
+        {title}
+      </h3>
+      <div className="md-bar-list">
+        {entries.map(([key, count]) => (
+          <div key={key} className="md-bar-item">
+            <span className="md-bar-key">{key}</span>
+            <div className="md-bar-track">
+              <div
+                className={`md-bar-fill ${fillClass}`}
+                style={{ width: `${(count / maxCount) * 100}%` }}
+              />
+            </div>
+            <span className="md-bar-val">{count.toLocaleString()}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export function ModelsPage() {
@@ -120,30 +288,25 @@ export function ModelsPage() {
         }
         setVisibleRuns(defaults)
       })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err))
-      })
-      .finally(() => {
-        setLoading(false)
-      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
     fetchOverview()
   }, [fetchOverview])
 
-  const sortedRuns = useMemo(() => {
-    if (!data) return []
-    return [...data.runs].sort(
-      (a, b) => (b.best_val_top10 ?? -1) - (a.best_val_top10 ?? -1)
-    )
-  }, [data])
+  const sortedRuns = useMemo(
+    () =>
+      data
+        ? [...data.runs].sort((a, b) => (b.best_val_top10 ?? -1) - (a.best_val_top10 ?? -1))
+        : [],
+    [data]
+  )
 
   const activeRunSet = useMemo(() => {
     const s = new Set<string>()
-    for (const m of data?.models ?? []) {
-      if (m.active_run) s.add(m.active_run)
-    }
+    for (const m of data?.models ?? []) if (m.active_run) s.add(m.active_run)
     return s
   }, [data])
 
@@ -166,8 +329,7 @@ export function ModelsPage() {
     for (const run of sortedRuns) {
       if (!map.has(run.run_name)) {
         const palette = fallbackColors.length > 0 ? fallbackColors : RUN_COLORS
-        const candidate = palette[idx % palette.length]
-        map.set(run.run_name, candidate)
+        map.set(run.run_name, palette[idx % palette.length])
         idx += 1
       }
     }
@@ -178,14 +340,11 @@ export function ModelsPage() {
     if (!data || data.models.length < 2) return null
     const ranked = data.models
       .filter((m) => m.best_metrics.val_top10 !== null)
-      .sort(
-        (a, b) => (b.best_metrics.val_top10 ?? -1) - (a.best_metrics.val_top10 ?? -1)
-      )
+      .sort((a, b) => (b.best_metrics.val_top10 ?? -1) - (a.best_metrics.val_top10 ?? -1))
     if (ranked.length < 2) return ranked[0]?.id ?? null
     if (
       Math.abs(
-        (ranked[0].best_metrics.val_top10 ?? 0) -
-          (ranked[1].best_metrics.val_top10 ?? 0)
+        (ranked[0].best_metrics.val_top10 ?? 0) - (ranked[1].best_metrics.val_top10 ?? 0)
       ) < 1e-6
     ) {
       return null
@@ -195,10 +354,7 @@ export function ModelsPage() {
 
   const toggleRun = (name: string) => {
     setVisibleRuns((cur) => {
-      if (cur.includes(name)) {
-        if (cur.length === 1) return cur
-        return cur.filter((r) => r !== name)
-      }
+      if (cur.includes(name)) return cur.length === 1 ? cur : cur.filter((r) => r !== name)
       return [...cur, name]
     })
   }
@@ -211,21 +367,18 @@ export function ModelsPage() {
     () => (data ? mergeSpecKeys(data.models, 'hyperparameters') : []),
     [data]
   )
-
-  const regionEntries = useMemo(() => {
-    if (!data) return []
-    return Object.entries(data.dataset.regions).sort((a, b) => b[1] - a[1])
-  }, [data])
-
-  const patchEntries = useMemo(() => {
-    if (!data) return []
-    return Object.entries(data.dataset.patches).sort((a, b) => b[0].localeCompare(a[0]))
-  }, [data])
-
-  const maxRegion = Math.max(1, ...regionEntries.map((r) => r[1]))
-  const maxPatch = Math.max(1, ...patchEntries.map((p) => p[1]))
+  const regionEntries = useMemo(
+    () => (data ? Object.entries(data.dataset.regions).sort((a, b) => b[1] - a[1]) : []),
+    [data]
+  )
+  const patchEntries = useMemo(
+    () =>
+      data ? Object.entries(data.dataset.patches).sort((a, b) => b[0].localeCompare(a[0])) : [],
+    [data]
+  )
 
   const shownRuns = runsExpanded ? sortedRuns : sortedRuns.slice(0, 6)
+  const settingLabel = lang === 'fr' ? 'Paramètre' : 'Setting'
 
   return (
     <div className="page-frame">
@@ -262,10 +415,9 @@ export function ModelsPage() {
           </div>
           <div className="panel pg-skeleton" style={{ height: 340 }} />
           <div className="md-ds-kpis">
-            <div className="pg-skeleton" style={{ height: 84 }} />
-            <div className="pg-skeleton" style={{ height: 84 }} />
-            <div className="pg-skeleton" style={{ height: 84 }} />
-            <div className="pg-skeleton" style={{ height: 84 }} />
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="pg-skeleton" style={{ height: 84 }} />
+            ))}
           </div>
         </div>
       ) : error || !data ? (
@@ -289,107 +441,16 @@ export function ModelsPage() {
         </div>
       ) : (
         <>
-          {/* Hero Model Duel Cards */}
           <section className="md-hero-grid" aria-label={t.loadedModels}>
-            {data.models.map((model) => {
-              const isLeader = leaderModelId === model.id
-              return (
-                <article
-                  key={model.id}
-                  className={`md-model-card ${isLeader ? 'leader' : ''}`}
-                >
-                  <div className="md-model-top">
-                    <div style={{ minWidth: 0 }}>
-                      <h2 className="md-model-name">{model.name}</h2>
-                      <div className="md-model-run">
-                        {model.active_run ?? model.weights_source}
-                      </div>
-                    </div>
-
-                    <div className="md-model-pills">
-                      {isLeader && (
-                        <span className="pill gold">
-                          <Crown size={12} />
-                          <span>{lang === 'fr' ? 'En tête' : 'Leader'}</span>
-                        </span>
-                      )}
-                      <span
-                        className={`pill ${model.weights_loaded ? 'good' : 'warn'}`}
-                      >
-                        {model.weights_loaded ? t.trained : t.untrained}
-                      </span>
-                      <span className="pill mono">{model.weights_source}</span>
-                    </div>
-                  </div>
-
-                  <div className="md-scoreboard">
-                    <div className="md-hero-metric">
-                      <span className="pg-kpi-label">{t.modelsValTop10}</span>
-                      <strong className="md-hero-num">
-                        {formatPct(model.best_metrics.val_top10, 2)}
-                      </strong>
-                    </div>
-
-                    <div className="md-hero-meta">
-                      <span title={`${model.trainable_params.toLocaleString()} params`}>
-                        {t.modelsParams}:{' '}
-                        <strong className="mono" style={{ color: 'var(--ink)' }}>
-                          {formatParams(model.trainable_params)}
-                        </strong>
-                      </span>
-                      <span>
-                        {t.modelsBestEpoch}:{' '}
-                        <strong className="mono" style={{ color: 'var(--ink)' }}>
-                          {model.best_epoch !== null ? `E${model.best_epoch}` : '—'}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="md-sub-metrics">
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">{t.modelsValTop5}</span>
-                      <strong>{formatPct(model.best_metrics.val_top5, 2)}</strong>
-                    </div>
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">{t.modelsValTop1}</span>
-                      <strong>{formatPct(model.best_metrics.val_top1, 2)}</strong>
-                    </div>
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">{t.modelsRoleAcc}</span>
-                      <strong>{formatPct(model.best_metrics.val_role_acc, 2)}</strong>
-                    </div>
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">{t.modelsLateWr}</span>
-                      <strong>{formatPct(model.best_metrics.val_wr_acc_late, 2)}</strong>
-                    </div>
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">{t.modelsValLoss}</span>
-                      <strong>{formatLoss(model.best_metrics.val_loss)}</strong>
-                    </div>
-                    <div className="md-sub-tile">
-                      <span className="pg-kpi-label">Late WR MAE</span>
-                      <strong>
-                        {model.best_metrics.val_wr_mae_late !== null
-                          ? model.best_metrics.val_wr_mae_late.toFixed(4)
-                          : '—'}
-                      </strong>
-                    </div>
-                  </div>
-
-                  <div className="md-ckpt-row">
-                    <span>
-                      {t.modelsCheckpoint}: {model.checkpoint_file ?? '—'}
-                    </span>
-                    <span>
-                      {model.checkpoint_size_mb !== null
-                        ? `${model.checkpoint_size_mb.toFixed(1)} MB`
-                        : '—'}
-                    </span>
-                  </div>
-                </article>
-              )
-            })}
+            {data.models.map((model) => (
+              <ModelHeroCard
+                key={model.id}
+                model={model}
+                isLeader={leaderModelId === model.id}
+                lang={lang}
+                t={t}
+              />
+            ))}
           </section>
 
           <ModelsCurvesPanel
@@ -405,70 +466,33 @@ export function ModelsPage() {
             onToggleRun={toggleRun}
           />
 
-          {/* Architecture & Hyperparameters side-by-side */}
           <section className="md-specs-grid">
-            <div className="panel">
-              <h2 className="pg-section-title">{t.modelsArchTitle}</h2>
-              <div style={{ overflowX: 'auto' }}>
-                <table className="md-kv-table">
-                  <thead>
-                    <tr>
-                      <th>{lang === 'fr' ? 'Paramètre' : 'Setting'}</th>
-                      {data.models.map((m) => (
-                        <th key={m.id}>{m.label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {archKeys.map((k) => (
-                      <tr key={k}>
-                        <td>{k}</td>
-                        {data.models.map((m) => (
-                          <td key={m.id} className="val">
-                            {formatKVValue(m.architecture[k])}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="panel">
-              <h2 className="pg-section-title">{t.modelsHyperTitle}</h2>
-              <div style={{ overflowX: 'auto' }}>
-                <table className="md-kv-table">
-                  <thead>
-                    <tr>
-                      <th>{lang === 'fr' ? 'Paramètre' : 'Setting'}</th>
-                      {data.models.map((m) => (
-                        <th key={m.id}>{m.label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hyperKeys.map((k) => (
-                      <tr key={k}>
-                        <td>{k}</td>
-                        {data.models.map((m) => (
-                          <td key={m.id} className="val">
-                            {formatKVValue(m.hyperparameters[k])}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <SpecComparisonTable
+              title={t.modelsArchTitle}
+              keys={archKeys}
+              models={data.models}
+              field="architecture"
+              settingLabel={settingLabel}
+            />
+            <SpecComparisonTable
+              title={t.modelsHyperTitle}
+              keys={hyperKeys}
+              models={data.models}
+              field="hyperparameters"
+              settingLabel={settingLabel}
+            />
           </section>
 
-          {/* Dataset Snapshot */}
-          <section className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+          <section
+            className="panel"
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}
+          >
             <div className="pg-section-head">
               <div>
-                <h2 className="pg-section-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <h2
+                  className="pg-section-title"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                >
                   <Database size={18} className="gold-txt" />
                   <span>{t.modelsDatasetTitle}</span>
                 </h2>
@@ -554,45 +578,12 @@ export function ModelsPage() {
             )}
 
             <div className="md-dist-grid">
-              <div>
-                <h3 className="pg-section-sub" style={{ fontWeight: 600, color: 'var(--ink-2)' }}>
-                  {t.modelsRegions}
-                </h3>
-                <div className="md-bar-list">
-                  {regionEntries.map(([reg, count]) => (
-                    <div key={reg} className="md-bar-item">
-                      <span className="md-bar-key">{reg}</span>
-                      <div className="md-bar-track">
-                        <div
-                          className="md-bar-fill"
-                          style={{ width: `${(count / maxRegion) * 100}%` }}
-                        />
-                      </div>
-                      <span className="md-bar-val">{count.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h3 className="pg-section-sub" style={{ fontWeight: 600, color: 'var(--ink-2)' }}>
-                  {t.modelsPatches}
-                </h3>
-                <div className="md-bar-list">
-                  {patchEntries.map(([patch, count]) => (
-                    <div key={patch} className="md-bar-item">
-                      <span className="md-bar-key">{patch}</span>
-                      <div className="md-bar-track">
-                        <div
-                          className="md-bar-fill gold"
-                          style={{ width: `${(count / maxPatch) * 100}%` }}
-                        />
-                      </div>
-                      <span className="md-bar-val">{count.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <DistributionBars title={t.modelsRegions} entries={regionEntries} />
+              <DistributionBars
+                title={t.modelsPatches}
+                entries={patchEntries}
+                fillClass="gold"
+              />
             </div>
 
             <div className="md-artifacts-row">
@@ -617,7 +608,6 @@ export function ModelsPage() {
             </div>
           </section>
 
-          {/* All Runs Table */}
           {sortedRuns.length > 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
               <div className="pg-section-head">
@@ -655,7 +645,7 @@ export function ModelsPage() {
                       <th>{t.modelsValTop1}</th>
                       <th>{t.modelsValLoss}</th>
                       <th>{t.modelsRoleAcc}</th>
-                      <th>{lang === 'fr' ? 'Late WR' : 'Late WR'}</th>
+                      <th>Late WR</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -677,7 +667,10 @@ export function ModelsPage() {
                               />
                               <span>{run.run_name}</span>
                               {isActiveRun && (
-                                <span className="pill gold" style={{ height: 18, fontSize: '0.64rem', padding: '0 6px' }}>
+                                <span
+                                  className="pill gold"
+                                  style={{ height: 18, fontSize: '0.64rem', padding: '0 6px' }}
+                                >
                                   {lang === 'fr' ? 'actif' : 'active'}
                                 </span>
                               )}

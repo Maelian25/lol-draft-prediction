@@ -20,18 +20,18 @@ main.py                        # Classic CLI pipeline entrypoint
 pyproject.toml                 # Dependencies, pytest config, and [project.scripts] CLI commands
 documentation/                 # Guides (CLI, scraping, Hugging Face, retraining, Docker)
 src/
-  v3/                          # Zero-scratch v3 pipeline (dataset, features, model, train, wr_ensemble, inference)
-  lol_draft_prediction/cli.py  # Short CLI commands (scrap, analyze, train, dev, clean, ...)
-  pipeline/                    # Legacy scraping, analysis, and training orchestration
-  data_scrapping/              # Riot API dataset extractor & atomic resume state
-  analysis/                    # EDA, champion stats, synergy/counter matrices
-  ML_models/                   # DraftGraphNet, DraftTransformer, DraftMLP, Bradley-Terry
-  ML_training/                 # Legacy datasets, graph_data, train_graph_net, TrainerClass
-  utils/                       # Riot rate limiter, Data Dragon helper, HF Parquet sync
+  training/                      # UnifiedTrainer, model registry, masked losses, V3 dataset loader
+  v3/                            # V3 raw-JSON dataset, leak-free priors, DraftV3Net, LOO WR ensemble
+  ML_models/                     # BaseDraftModel, DraftGraphNet, DraftTransformer, DraftMLP, Bradley-Terry
+  lol_draft_prediction/cli.py    # CLI commands (scrap, analyze, train, dev, upload-hf, clean, ...)
+  pipeline/                      # Scraping, analysis, and training orchestration
+  data_scrapping/                # Riot API dataset extractor & atomic resume state
+  analysis/                      # EDA, champion stats, synergy/counter matrices
+  utils/                         # Riot rate limiter, Data Dragon helper, HF Parquet sync
 app/
-  backend/                     # FastAPI inference API, tests, and HF model/artifact uploader
-  frontend/                    # React + TypeScript + Vite 5-page web interface
-tests/                         # Unit tests (v3, graphnet, scraper, CLI, HF datasets)
+  backend/                       # 4-file FastAPI inference API, telemetry, and HF uploader
+  frontend/                      # React + TypeScript + Vite 5-page web interface
+tests/                           # Unit tests (unified trainer, v3, graphnet, scraper, CLI, HF)
 data/                          # Local datasets, v3 caches, matrices, checkpoints
 ```
 
@@ -78,7 +78,7 @@ All four models (`v3`, `graphnet`, `transformer`, `mlp`) and any new architectur
 .venv/bin/python -m src.training --benchmark
 ```
 
-To add a new model, implement an `nn.Module` returning either `dict(pick_logits, ban_logits, role_logits, wr_logit)` or `(champ_logits, role_logits, wr_logit)`, register it with `@register_model("my_model")` in `src/training/registry.py`, and run `--model my_model`.
+To add a new model, subclass `BaseDraftModel` (or `LegacyTupleDraftModel`) in `src/ML_models/base.py`, register it with `@register_model("my_model")` in `src/training/registry.py`, and run `.venv/bin/python -m src.training --model my_model --export-backend`.
 
 ## DraftV3 data pipeline (from raw JSONs)
 
@@ -103,7 +103,7 @@ To add a new model, implement an `nn.Module` returning either `dict(pick_logits,
 | `lol-draft-prediction` | List available commands |
 | `scrap` | Scrape Ranked SoloQ matches (resumable after `Ctrl+C`) |
 | `analyze` | Build legacy synergy/counter matrices and `game_states` (local or `--from-hf`) |
-| `train` | Train `graphnet`, `transformer`, `mlp`, `both`, or `all` |
+| `train` | Train `v3` (default), `graphnet`, `transformer`, `mlp`, `both`, or `all` |
 | `pipeline` | Run scraping, analysis, and training end-to-end |
 | `dev` / `backend` / `frontend` | Start FastAPI and React/Vite together or separately |
 | `upload-dataset` / `download-dataset` | Sync consolidated `.parquet` datasets with Hugging Face Datasets |

@@ -7,7 +7,13 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { getChampions, getChampionsMeta, getHealth, getModels, predictDraft } from '../api/client'
+import {
+  getChampions,
+  getChampionsMeta,
+  getHealth,
+  getModels,
+  predictDraft,
+} from '../api/client'
 import { TRANSLATIONS, type Lang, type TranslationDict } from '../i18n/translations'
 import {
   DRAFT_SEQUENCE,
@@ -18,7 +24,6 @@ import {
   type DraftStep,
   type FearlessGameRecord,
   type ModelInfo,
-  type PickSlot,
   type PredictionResponse,
   type RoleIndex,
   type SavedDraft,
@@ -26,7 +31,18 @@ import {
   type Side,
   type WinratePoint,
 } from '../types/draft'
+import {
+  applyDraftCommit,
+  buildSavedDraftEntry,
+  computeAvailableRoles,
+  createInitialDraft,
+  filterFearlessPrediction,
+  hydrateDraftFromHash,
+  pickBestRoleForChampion,
+  swapOrAssignRole,
+} from '../utils/draftAnalytics'
 
+export { pickBestRoleForChampion }
 export type Theme = 'light' | 'dark'
 
 const STORAGE_KEY = 'lol_draft_history_v1'
@@ -36,95 +52,20 @@ const MODEL_KEY = 'lol_draft_model_v1'
 export const AI_SPEED_OPTIONS = [900, 1600, 2600] as const
 export const TURN_DURATION_SEC = 30
 
-function createInitialDraft(): DraftState {
-  return {
-    step: 0,
-    blueBans: Array(5).fill(null),
-    redBans: Array(5).fill(null),
-    bluePicks: Array.from({ length: 5 }, () => ({ champion: null, role: null })),
-    redPicks: Array.from({ length: 5 }, () => ({ champion: null, role: null })),
-  }
-}
-
-function loadInitialTheme(): Theme {
+function readStorage<T>(key: string, parse: (raw: string | null) => T, fallback: T): T {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+    return parse(localStorage.getItem(key))
   } catch {
-    return 'dark'
+    return fallback
   }
 }
 
-function loadInitialLang(): Lang {
+function writeStorage(key: string, value: string): void {
   try {
-    return localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'fr'
+    localStorage.setItem(key, value)
   } catch {
-    return 'fr'
+    // storage unavailable
   }
-}
-
-function loadInitialModelId(): number {
-  try {
-    const raw = Number(localStorage.getItem(MODEL_KEY))
-    return Number.isFinite(raw) && raw >= 1 ? raw : 4
-  } catch {
-    return 4
-  }
-}
-
-function loadSavedDrafts(): SavedDraft[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as SavedDraft[]) : []
-  } catch {
-    return []
-  }
-}
-
-function computeAvailableRoles(picks: PickSlot[]): number[] {
-  const avail = [1, 1, 1, 1, 1]
-  for (const slot of picks) {
-    if (slot.champion && slot.role !== null) {
-      avail[slot.role] = 0
-    }
-  }
-  return avail
-}
-
-function pickFirstAvailableRole(
-  preferred: RoleIndex | undefined,
-  available: number[]
-): RoleIndex {
-  if (preferred !== undefined && available[preferred] === 1) {
-    return preferred
-  }
-  const idx = available.findIndex((v) => v === 1)
-  return (idx >= 0 ? idx : 0) as RoleIndex
-}
-
-export function pickBestRoleForChampion(
-  champId: number,
-  available: number[],
-  metaMap: Record<string, ChampionMetaEntry>,
-  preferred?: RoleIndex,
-  explicitOverride?: RoleIndex
-): RoleIndex {
-  if (explicitOverride !== undefined) return explicitOverride
-  const entry = metaMap[String(champId)]
-  if (entry && entry.role_distribution.length === 5) {
-    let bestRole: RoleIndex | null = null
-    let bestShare = -1
-    for (let i = 0; i < 5; i++) {
-      if (available[i] === 1 && entry.role_distribution[i] > bestShare) {
-        bestShare = entry.role_distribution[i]
-        bestRole = i as RoleIndex
-      }
-    }
-    if (bestRole !== null && bestShare > 0.02) return bestRole
-    if (entry.primary_role !== null && available[entry.primary_role] === 1) {
-      return entry.primary_role
-    }
-  }
-  return pickFirstAvailableRole(preferred, available)
 }
 
 interface DraftContextValue {
@@ -165,6 +106,8 @@ interface DraftContextValue {
   usedChampionIds: Set<number>
   blueRolesAvailable: number[]
   redRolesAvailable: number[]
+  activeRoleFilter: RoleIndex | 'all'
+  setActiveRoleFilter: (role: RoleIndex | 'all') => void
   isAiTurn: boolean
   winrateHistory: WinratePoint[]
   winrateDelta: number | null
@@ -211,9 +154,13 @@ interface DraftContextValue {
 const DraftContext = createContext<DraftContextValue | null>(null)
 
 export function DraftProvider({ children }: { children: ReactNode }) {
-  const [lang, setLang] = useState<Lang>(loadInitialLang)
+  const [lang, setLang] = useState<Lang>(() =>
+    readStorage(LANG_KEY, (r) => (r === 'en' ? 'en' : 'fr'), 'fr')
+  )
   const t = TRANSLATIONS[lang]
-  const [theme, setTheme] = useState<Theme>(loadInitialTheme)
+  const [theme, setTheme] = useState<Theme>(() =>
+    readStorage(THEME_KEY, (r) => (r === 'light' ? 'light' : 'dark'), 'dark')
+  )
   const [activeSurface, setActiveSurface] = useState<'live' | 'arena'>('live')
 
   const [champions, setChampions] = useState<Champion[]>([])
@@ -221,7 +168,16 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [ddragonVersion, setDdragonVersion] = useState('')
   const [models, setModels] = useState<ModelInfo[]>([])
   const [device, setDevice] = useState('cpu')
-  const [selectedModelId, setSelectedModelId] = useState<number>(loadInitialModelId)
+  const [selectedModelId, setSelectedModelId] = useState<number>(() =>
+    readStorage(
+      MODEL_KEY,
+      (r) => {
+        const n = Number(r)
+        return Number.isFinite(n) && n >= 1 ? n : 4
+      },
+      4
+    )
+  )
   const [compareMode, setCompareMode] = useState(false)
 
   const [mode, setModeState] = useState<DraftMode>('solo')
@@ -230,6 +186,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [timerEnabled, setTimerEnabled] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(TURN_DURATION_SEC)
   const [skipBansQueued, setSkipBansQueued] = useState(false)
+  const [activeRoleFilter, setActiveRoleFilter] = useState<RoleIndex | 'all'>('all')
 
   const [seriesFormat, setSeriesFormat] = useState<SeriesFormat>('bo1')
   const [fearlessHistory, setFearlessHistory] = useState<FearlessGameRecord[]>([])
@@ -239,7 +196,9 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     { draft: DraftState; winrateHistory: WinratePoint[] }[]
   >([])
   const [winrateHistory, setWinrateHistory] = useState<WinratePoint[]>([])
-  const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>(loadSavedDrafts)
+  const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>(() =>
+    readStorage(STORAGE_KEY, (r) => (r ? (JSON.parse(r) as SavedDraft[]) : []), [])
+  )
 
   const [selectedChampion, setSelectedChampion] = useState<Champion | null>(null)
   const [hoveredChampion, setHoveredChampion] = useState<Champion | null>(null)
@@ -278,38 +237,16 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(LANG_KEY, lang)
-    } catch {
-      // ignore
-    }
-  }, [lang])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(MODEL_KEY, String(selectedModelId))
-    } catch {
-      // ignore
-    }
-  }, [selectedModelId])
-
+  useEffect(() => writeStorage(LANG_KEY, lang), [lang])
+  useEffect(() => writeStorage(MODEL_KEY, String(selectedModelId)), [selectedModelId])
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    try {
-      localStorage.setItem(THEME_KEY, theme)
-    } catch {
-      // ignore
-    }
+    writeStorage(THEME_KEY, theme)
   }, [theme])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDrafts.slice(0, 50)))
-    } catch {
-      // ignore
-    }
-  }, [savedDrafts])
+  useEffect(
+    () => writeStorage(STORAGE_KEY, JSON.stringify(savedDrafts.slice(0, 50))),
+    [savedDrafts]
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -319,21 +256,23 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         setModels(modelsRes)
         setDevice(healthRes.device)
         if (modelsRes.length > 0 && !modelsRes.some((m) => m.id === selectedModelId)) {
-          setSelectedModelId(modelsRes[0].id)
+          const v3 = modelsRes.find((m) => m.id === 4 || m.key === 'v3')
+          setSelectedModelId((v3 ?? modelsRes[0]).id)
         }
       })
       .catch((err) => {
-        if (cancelled) return
-        setBootError(
-          `${t.backendUnavailableSub} (${err instanceof Error ? err.message : String(err)}).`
-        )
+        if (!cancelled) {
+          setBootError(
+            `${t.backendUnavailableSub} (${err instanceof Error ? err.message : String(err)}).`
+          )
+        }
       })
     getChampionsMeta('ALL')
       .then((res) => {
         if (!cancelled) setChampionsMeta(res.champions ?? {})
       })
       .catch(() => {
-        // Meta optional for role priors; falls back to model prediction
+        // Optional meta prior
       })
     return () => {
       cancelled = true
@@ -349,10 +288,11 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         setDdragonVersion(champsRes.version)
       })
       .catch((err) => {
-        if (cancelled) return
-        setBootError(
-          `${t.backendUnavailableSub} (${err instanceof Error ? err.message : String(err)}).`
-        )
+        if (!cancelled) {
+          setBootError(
+            `${t.backendUnavailableSub} (${err instanceof Error ? err.message : String(err)}).`
+          )
+        }
       })
     return () => {
       cancelled = true
@@ -368,25 +308,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (hashHydrated || championsById.size === 0) return
     setHashHydrated(true)
-    const hash = window.location.hash
-    if (!hash.startsWith('#draft=')) return
-    try {
-      const payload = JSON.parse(atob(hash.slice(7)))
-      const mapChamp = (id: number | null) => (id ? championsById.get(id) ?? null : null)
-      const mapPick = (entry: [number, RoleIndex] | null): PickSlot =>
-        entry
-          ? { champion: championsById.get(entry[0]) ?? null, role: entry[1] }
-          : { champion: null, role: null }
-      setDraft({
-        step: Number(payload.s ?? 0),
-        blueBans: (payload.bb ?? []).map(mapChamp),
-        redBans: (payload.rb ?? []).map(mapChamp),
-        bluePicks: (payload.bp ?? []).map(mapPick),
-        redPicks: (payload.rp ?? []).map(mapPick),
-      })
-    } catch {
-      // ignore malformed hash
-    }
+    const hydrated = hydrateDraftFromHash(window.location.hash, championsById)
+    if (hydrated) setDraft(hydrated)
   }, [hashHydrated, championsById])
 
   const fearlessLockedIds = useMemo(() => {
@@ -419,7 +342,6 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const currentStep =
     draft.step < DRAFT_SEQUENCE.length ? DRAFT_SEQUENCE[draft.step] : null
-
   const effectiveMode: DraftMode = activeSurface === 'live' ? 'solo' : mode
 
   const isAiTurn = useMemo(() => {
@@ -436,6 +358,14 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     const stepForApi = currentStep ? currentStep.step : 19
     const nextPhase = currentStep ? (currentStep.phase === 'pick' ? 1 : 0) : 1
     const nextSide = currentStep ? (currentStep.side === 'blue' ? 1 : 0) : 0
+    const sideAvailRoles =
+      currentStep?.side === 'red' ? redRolesAvailable : blueRolesAvailable
+    const targetRole =
+      currentStep?.phase === 'pick' &&
+      activeRoleFilter !== 'all' &&
+      sideAvailRoles[activeRoleFilter] === 1
+        ? activeRoleFilter
+        : null
 
     const basePayload = {
       current_blue_picks: draft.bluePicks.map((p) =>
@@ -450,6 +380,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       red_roles_available: redRolesAvailable,
       blue_pick_roles: draft.bluePicks.map((p) => (p.champion ? p.role : null)),
       red_pick_roles: draft.redPicks.map((p) => (p.champion ? p.role : null)),
+      target_role: targetRole,
       step: stepForApi,
       next_phase: nextPhase,
       next_side: nextSide,
@@ -464,31 +395,17 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       ? models.find((m) => m.id !== selectedModelId)
       : undefined
 
-    const reqMain = predictDraft({ ...basePayload, model_id: selectedModelId })
-    const reqCompare = otherModel
-      ? predictDraft({ ...basePayload, model_id: otherModel.id })
-      : Promise.resolve(null)
-
-    Promise.all([reqMain, reqCompare])
+    Promise.all([
+      predictDraft({ ...basePayload, model_id: selectedModelId }),
+      otherModel ? predictDraft({ ...basePayload, model_id: otherModel.id }) : Promise.resolve(null),
+    ])
       .then(([mainRes, compRes]) => {
         if (cancelled) return
-        const filterRecs = (res: PredictionResponse | null): PredictionResponse | null => {
-          if (!res || fearlessLockedIds.size === 0) return res
-          return {
-            ...res,
-            top_champions: res.top_champions.filter((id) => !fearlessLockedIds.has(id)),
-            recommendations: res.recommendations.filter(
-              (r) => !fearlessLockedIds.has(r.champion_id)
-            ),
-          }
-        }
-        setPrediction(filterRecs(mainRes))
-        setComparePrediction(filterRecs(compRes))
+        setPrediction(filterFearlessPrediction(mainRes, fearlessLockedIds))
+        setComparePrediction(filterFearlessPrediction(compRes, fearlessLockedIds))
       })
       .catch((err) => {
-        if (!cancelled) {
-          setPredictError(err instanceof Error ? err.message : String(err))
-        }
+        if (!cancelled) setPredictError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
         if (!cancelled) setIsPredicting(false)
@@ -505,6 +422,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     models,
     blueRolesAvailable,
     redRolesAvailable,
+    activeRoleFilter,
     currentStep,
     fearlessLockedIds,
   ])
@@ -517,29 +435,15 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       sourceOverride?: SavedDraft['source']
     ) => {
       const activeModel = models.find((m) => m.id === selectedModelId)
-      const inferredSource: SavedDraft['source'] =
-        sourceOverride ??
-        (activeSurface === 'live'
-          ? 'live'
-          : mode === 'ai_vs_ai'
-            ? 'arena_sim'
-            : mode === 'solo'
-              ? 'live'
-              : 'arena_ai')
-
-      const result: SavedDraft['result'] =
-        blueWr >= 0.505 ? 'blue_win' : blueWr <= 0.495 ? 'red_win' : 'even'
-
-      const entry: SavedDraft = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: new Date().toISOString(),
-        modelLabel: activeModel?.label ?? `Model ${selectedModelId}`,
-        blueWinrate: blueWr,
-        source: inferredSource,
-        result,
+      const entry = buildSavedDraftEntry({
         draft: targetDraft,
         winrateHistory: targetHistory,
-      }
+        blueWinrate: blueWr,
+        modelLabel: activeModel?.label ?? `Model ${selectedModelId}`,
+        activeSurface,
+        mode,
+        sourceOverride,
+      })
       setSavedDrafts((prev) => [entry, ...prev])
       flashToast(t.savedToast)
     },
@@ -563,54 +467,27 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       if (!champ || !currentStep || usedChampionIds.has(champ.id)) return
 
       const currentBlueWr = prediction?.blue_winrate ?? 0.5
-      const nextPoint: WinratePoint = {
-        step: currentStep.step + 1,
-        label: `${currentStep.label} (${champ.name})`,
-        blueWinrate: currentBlueWr,
-        champion: champ,
-        side: currentStep.side,
-        phase: currentStep.phase,
-      }
-
-      const nextWinrateHistory = [...winrateHistory, nextPoint]
-      const nextStepIdx = draft.step + 1
-      const nextDraft: DraftState = {
-        step: nextStepIdx,
-        blueBans: [...draft.blueBans],
-        redBans: [...draft.redBans],
-        bluePicks: draft.bluePicks.map((p) => ({ ...p })),
-        redPicks: draft.redPicks.map((p) => ({ ...p })),
-      }
-
-      if (currentStep.phase === 'ban') {
-        if (currentStep.side === 'blue') {
-          nextDraft.blueBans[currentStep.slotIndex] = champ
-        } else {
-          nextDraft.redBans[currentStep.slotIndex] = champ
-        }
-      } else {
-        if (currentStep.side === 'blue') {
-          const avail = computeAvailableRoles(draft.bluePicks)
-          const role = pickBestRoleForChampion(
-            champ.id,
-            avail,
-            championsMeta,
-            prediction?.top_roles,
-            roleOverride
-          )
-          nextDraft.bluePicks[currentStep.slotIndex] = { champion: champ, role }
-        } else {
-          const avail = computeAvailableRoles(draft.redPicks)
-          const role = pickBestRoleForChampion(
-            champ.id,
-            avail,
-            championsMeta,
-            prediction?.top_roles,
-            roleOverride
-          )
-          nextDraft.redPicks[currentStep.slotIndex] = { champion: champ, role }
-        }
-      }
+      const nextWinrateHistory: WinratePoint[] = [
+        ...winrateHistory,
+        {
+          step: currentStep.step + 1,
+          label: `${currentStep.label} (${champ.name})`,
+          blueWinrate: currentBlueWr,
+          champion: champ,
+          side: currentStep.side,
+          phase: currentStep.phase,
+        },
+      ]
+      const preferredRole =
+        activeRoleFilter !== 'all' ? activeRoleFilter : prediction?.top_roles
+      const nextDraft = applyDraftCommit(
+        draft,
+        currentStep,
+        champ,
+        championsMeta,
+        preferredRole,
+        roleOverride
+      )
 
       setHistory((prev) => [...prev, { draft, winrateHistory }])
       setWinrateHistory(nextWinrateHistory)
@@ -618,7 +495,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       setSelectedChampion(null)
       setHoveredChampion(null)
 
-      if (nextStepIdx >= DRAFT_SEQUENCE.length) {
+      if (nextDraft.step >= DRAFT_SEQUENCE.length) {
         persistSnapshot(nextDraft, nextWinrateHistory, currentBlueWr, source)
         setShowSummary(true)
       }
@@ -630,6 +507,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       draft,
       winrateHistory,
       prediction,
+      activeRoleFilter,
       championsMeta,
       persistSnapshot,
     ]
@@ -637,14 +515,12 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const handleAutoPick = useCallback(() => {
     if (!currentStep) return
-    if (prediction && prediction.top_champions.length > 0) {
-      for (const cid of prediction.top_champions) {
-        if (!usedChampionIds.has(cid)) {
-          const champ = championsById.get(cid)
-          if (champ) {
-            commitChampion(champ)
-            return
-          }
+    for (const cid of prediction?.top_champions ?? []) {
+      if (!usedChampionIds.has(cid)) {
+        const champ = championsById.get(cid)
+        if (champ) {
+          commitChampion(champ)
+          return
         }
       }
     }
@@ -656,19 +532,20 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     if (draft.step < 6) setSkipBansQueued(true)
   }, [draft.step])
 
-  // Automated AI turn execution
   useEffect(() => {
     if (!currentStep || isPredicting || !prediction) return
     if (skipBansQueued) {
       if (draft.step < 6) {
-        const timer = window.setTimeout(() => handleAutoPick(), 200)
+        const timer = window.setTimeout(handleAutoPick, 200)
         return () => window.clearTimeout(timer)
       }
       setSkipBansQueued(false)
     }
     if (!isAiTurn) return
-    const delay = effectiveMode === 'ai_vs_ai' ? aiDelayMs : 800
-    const timer = window.setTimeout(() => handleAutoPick(), delay)
+    const timer = window.setTimeout(
+      handleAutoPick,
+      effectiveMode === 'ai_vs_ai' ? aiDelayMs : 800
+    )
     return () => window.clearTimeout(timer)
   }, [
     currentStep,
@@ -684,15 +561,14 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const activeTimer = activeSurface === 'arena' && timerEnabled
 
-  useEffect(() => {
-    setSecondsLeft(TURN_DURATION_SEC)
-  }, [draft.step, activeTimer, effectiveMode])
+  useEffect(() => setSecondsLeft(TURN_DURATION_SEC), [draft.step, activeTimer, effectiveMode])
 
   useEffect(() => {
     if (!activeTimer || !currentStep || isAiTurn) return
-    const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0))
-    }, 1000)
+    const interval = window.setInterval(
+      () => setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0)),
+      1000
+    )
     return () => window.clearInterval(interval)
   }, [activeTimer, currentStep, isAiTurn])
 
@@ -700,9 +576,9 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     if (!activeTimer || secondsLeft > 0 || !currentStep || isAiTurn) return
     if (selectedChampion && !usedChampionIds.has(selectedChampion.id)) {
       commitChampion(selectedChampion)
-      return
+    } else {
+      handleAutoPick()
     }
-    handleAutoPick()
   }, [
     activeTimer,
     secondsLeft,
@@ -720,15 +596,9 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setHistory((prev) => {
       if (prev.length === 0) return prev
       let targetIdx = prev.length - 1
-      if (
-        activeSurface === 'arena' &&
-        (mode === 'vs_ai_blue' || mode === 'vs_ai_red')
-      ) {
+      if (activeSurface === 'arena' && (mode === 'vs_ai_blue' || mode === 'vs_ai_red')) {
         const aiSide: Side = mode === 'vs_ai_blue' ? 'red' : 'blue'
-        while (
-          targetIdx > 0 &&
-          DRAFT_SEQUENCE[prev[targetIdx].draft.step]?.side === aiSide
-        ) {
+        while (targetIdx > 0 && DRAFT_SEQUENCE[prev[targetIdx].draft.step]?.side === aiSide) {
           targetIdx -= 1
         }
       }
@@ -780,19 +650,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const handleRoleChange = useCallback(
     (side: Side, slotIndex: number, newRole: RoleIndex) => {
-      setDraft((prev) => {
-        const key = side === 'blue' ? 'bluePicks' : 'redPicks'
-        const currentRole = prev[key][slotIndex].role
-        const existingIdx = prev[key].findIndex(
-          (p, i) => i !== slotIndex && p.champion !== null && p.role === newRole
-        )
-        const updated = prev[key].map((p, i) => {
-          if (i === slotIndex) return { ...p, role: newRole }
-          if (i === existingIdx && currentRole !== null) return { ...p, role: currentRole }
-          return p
-        })
-        return { ...prev, [key]: updated }
-      })
+      setDraft((prev) => swapOrAssignRole(prev, side, slotIndex, newRole))
     },
     []
   )
@@ -809,11 +667,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setSavedDrafts((prev) => prev.filter((item) => item.id !== id))
   }, [])
 
-  const clearSavedDrafts = useCallback(() => {
-    setSavedDrafts([])
-  }, [])
+  const clearSavedDrafts = useCallback(() => setSavedDrafts([]), [])
 
-  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -846,15 +701,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    cmdOpen,
-    handleUndo,
-    showSummary,
-    selectedChampion,
-    currentStep,
-    isAiTurn,
-    commitChampion,
-  ])
+  }, [cmdOpen, handleUndo, showSummary, selectedChampion, currentStep, isAiTurn, commitChampion])
 
   const winrateDelta = useMemo(() => {
     if (winrateHistory.length === 0 || !prediction) return null
@@ -903,6 +750,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     usedChampionIds,
     blueRolesAvailable,
     redRolesAvailable,
+    activeRoleFilter,
+    setActiveRoleFilter,
     isAiTurn,
     winrateHistory,
     winrateDelta,

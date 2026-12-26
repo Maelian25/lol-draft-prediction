@@ -9,16 +9,12 @@ import torch
 import torch.nn as nn
 
 from src.training import (
-    DictModelAdapter,
-    DraftV3Data,
+    BaseDraftModel,
     ModelContext,
     UnifiedTrainer,
-    build_model,
     list_models,
     register_model,
 )
-from src.training.data import sample_ban_batch, sample_pick_batch, sample_wr_batch
-from src.training.trainer import evaluate_adapter
 
 
 def _write_synthetic_v3(tmpdir: str, n: int = 32, C: int = 20):
@@ -112,27 +108,37 @@ def test_all_four_registered_models_train_and_eval_in_unified_trainer():
 
 
 def test_plug_in_custom_model_registration():
-    class TinyDraftNet(nn.Module):
+    class TinyDraftNet(BaseDraftModel):
         def __init__(self, num_champions: int):
             super().__init__()
+            self.num_champions = num_champions
+            self.pad_idx = num_champions
             self.emb = nn.Embedding(num_champions + 1, 16, padding_idx=num_champions)
             self.pick = nn.Linear(16, num_champions)
             self.ban = nn.Linear(16, num_champions)
             self.role = nn.Linear(16, 5)
             self.wr = nn.Linear(16, 1)
 
-        def forward(self, bp, rp, bans, side, role, **kwargs):
-            h = self.emb(torch.cat([bp, rp], dim=1)).mean(dim=1)
-            return {
-                "pick_logits": self.pick(h),
-                "ban_logits": self.ban(h),
-                "role_logits": self.role(h),
-                "wr_logit": self.wr(h).squeeze(-1),
-            }
+        def _encode(self, batch):
+            return self.emb(torch.cat([batch["blue_by_role"], batch["red_by_role"]], dim=1)).mean(dim=1)
+
+        def forward_pick_batch(self, batch):
+            h = self._encode(batch)
+            return self.pick(h), self.role(h)
+
+        def forward_ban_batch(self, batch):
+            return self.ban(self._encode(batch))
+
+        def forward_wr_batch(self, batch):
+            return self.wr(self._encode(batch)).squeeze(-1)
+
+        def predict_api(self, tensors, **kwargs):
+            h = self.emb(torch.cat([tensors["bp"], tensors["rp"]], dim=1)).mean(dim=1)
+            return self.pick(h), self.role(h), self.wr(h).squeeze(-1)
 
     @register_model("_test_tiny_draft", default_config={"epochs": 1, "batch_size": 8, "train_wr": True})
     def _build_tiny(ctx: ModelContext, **overrides):
-        return DictModelAdapter(TinyDraftNet(ctx.num_champions), ctx.num_champions, ctx.pad_idx)
+        return TinyDraftNet(ctx.num_champions)
 
     with tempfile.TemporaryDirectory() as tmp:
         mp, pp = _write_synthetic_v3(tmp)

@@ -24,8 +24,8 @@ import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
 from torch.utils.tensorboard import SummaryWriter
 
-from src.ML_training.common import mask_used_champs, masked_label_smoothed_ce, select_device
-from src.training.adapters import UnifiedModelAdapter
+from src.ML_models.base import BaseDraftModel
+from src.training.common import mask_used_champs, masked_label_smoothed_ce, select_device
 from src.training.data import (
     DEFAULT_MATCHES_PATH,
     DEFAULT_PRIORS_PATH,
@@ -59,8 +59,8 @@ def _parse_overrides(pairs: Optional[Sequence[str]]) -> Dict[str, Any]:
 
 
 @torch.no_grad()
-def evaluate_adapter(
-    adapter: UnifiedModelAdapter,
+def evaluate_model(
+    model: BaseDraftModel,
     data: DraftV3Data,
     device: torch.device,
     *,
@@ -69,7 +69,7 @@ def evaluate_adapter(
     max_val_samples: Optional[int] = None,
 ) -> Dict[str, float]:
     """Deterministic apples-to-apples evaluation on stratified v3 validation split."""
-    adapter.eval()
+    model.eval()
     C = data.num_champions
     pad_idx = data.pad_idx
 
@@ -124,7 +124,7 @@ def evaluate_adapter(
         used = torch.cat([pick_d["blue_by_role"], pick_d["red_by_role"], pick_d["bans"]], dim=1)
 
         # 1. Role-conditioned Pick
-        p_logits, _ = adapter.forward_pick(pick_d)
+        p_logits, _ = model.forward_pick_batch(pick_d)
         p_logits = mask_used_champs(p_logits, used, C)
         rp_ce += float(F.cross_entropy(p_logits, t_champ, reduction="sum").item())
         top10 = p_logits.topk(10, dim=-1).indices
@@ -136,7 +136,7 @@ def evaluate_adapter(
         # 2. Unconditional Pick (target_role = 5) + Role prediction
         any_d = dict(pick_d)
         any_d["target_role"] = torch.full_like(pick_d["target_role"], 5)
-        a_logits, r_logits = adapter.forward_pick(any_d)
+        a_logits, r_logits = model.forward_pick_batch(any_d)
         a_logits = mask_used_champs(a_logits, used, C)
         ap_ce += float(F.cross_entropy(a_logits, t_champ, reduction="sum").item())
         top10_a = a_logits.topk(10, dim=-1).indices
@@ -165,7 +165,7 @@ def evaluate_adapter(
             if valid_b.any():
                 ban_d = {k: v[valid_b].to(device) for k, v in ban_b.items()}
                 tb = ban_d["target_champ"]
-                b_logits = adapter.forward_ban(ban_d)
+                b_logits = model.forward_ban_batch(ban_d)
                 b_logits = mask_used_champs(b_logits, ban_d["bans"], C)
                 bn_ce += float(F.cross_entropy(b_logits, tb, reduction="sum").item())
                 top10_b = b_logits.topk(10, dim=-1).indices
@@ -180,11 +180,11 @@ def evaluate_adapter(
             C, pad_idx, force_full=True, gen=gen,
         )
         wf_d = {k: v.to(device) for k, v in wf_b.items()}
-        wl_f = adapter.forward_wr(wf_d)
+        wl_f = model.forward_wr_batch(wf_d)
         wr_pf.append(torch.sigmoid(wl_f).cpu().numpy())
         wr_tf.append(bw_c.numpy())
         if start == 0:
-            antisym_err = adapter.antisymmetry_error(wf_d)
+            antisym_err = model.antisymmetry_error(wf_d)
 
         # 5. Late 8/10 Winrate
         wla_b = sample_wr_batch(
@@ -192,7 +192,7 @@ def evaluate_adapter(
             C, pad_idx, drop_each=1, gen=gen,
         )
         wla_d = {k: v.to(device) for k, v in wla_b.items()}
-        wr_pl.append(torch.sigmoid(adapter.forward_wr(wla_d)).cpu().numpy())
+        wr_pl.append(torch.sigmoid(model.forward_wr_batch(wla_d)).cpu().numpy())
         wr_tl.append(bw_c.numpy())
 
     pf = np.concatenate(wr_pf)
@@ -297,12 +297,12 @@ class UnifiedTrainer:
             num_tiers=len(self.data.tiers),
             priors=self.data.priors,
         )
-        self.adapter = build_model(self.model_key, self.ctx, **self.model_overrides).to(self.device)
-        self.n_params = sum(p.numel() for p in self.adapter.raw_model.parameters() if p.requires_grad)
+        self.model = build_model(self.model_key, self.ctx, **self.model_overrides).to(self.device)
+        self.n_params = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
 
     def evaluate(self, seed: int = 123) -> Dict[str, float]:
-        return evaluate_adapter(
-            self.adapter,
+        return evaluate_model(
+            self.model,
             self.data,
             self.device,
             batch_size=min(1024, max(64, self.batch_size * 2)),
@@ -324,7 +324,7 @@ class UnifiedTrainer:
         )
 
         optimizer = torch.optim.AdamW(
-            self.adapter.raw_model.parameters(), lr=self.lr, weight_decay=self.weight_decay
+            self.model.parameters(), lr=self.lr, weight_decay=self.weight_decay
         )
         steps_per_epoch = math.ceil(len(train_idx) / self.batch_size)
         total_steps = max(1, steps_per_epoch * self.epochs)
@@ -347,7 +347,7 @@ class UnifiedTrainer:
 
         for epoch in range(1, self.epochs + 1):
             t0 = time.time()
-            self.adapter.train()
+            self.model.train()
             perm = train_idx[torch.randperm(len(train_idx))]
             loss_sum = pick_sum = ban_sum = wr_sum = 0.0
             n_steps = 0
@@ -376,7 +376,7 @@ class UnifiedTrainer:
                     bp, rp, bb, rb, patch_in, reg_in, tier_in, C, pad_idx,
                     any_role_prob=self.any_role_prob,
                 )
-                p_logits, r_logits = self.adapter.forward_pick(pick_b)
+                p_logits, r_logits = self.model.forward_pick_batch(pick_b)
                 p_valid = pick_b["champ_avail"][:, :C] > 0
                 p_logits = p_logits.masked_fill(~p_valid, -1e4)
                 pick_loss = masked_label_smoothed_ce(
@@ -408,7 +408,7 @@ class UnifiedTrainer:
                 valid_b = ban_b["target_champ"] < C
                 if valid_b.any():
                     ban_d = {k: v[valid_b] for k, v in ban_b.items()}
-                    b_logits = self.adapter.forward_ban(ban_d)
+                    b_logits = self.model.forward_ban_batch(ban_d)
                     b_valid = ban_d["champ_avail"][:, :C] > 0
                     b_logits = b_logits.masked_fill(~b_valid, -1e4)
                     ban_loss = masked_label_smoothed_ce(
@@ -422,7 +422,7 @@ class UnifiedTrainer:
                     wr_b = sample_wr_batch(
                         bp, rp, bb, rb, bw, patch_in, reg_in, tier_in, C, pad_idx
                     )
-                    wr_loss = F.binary_cross_entropy_with_logits(self.adapter.forward_wr(wr_b), bw)
+                    wr_loss = F.binary_cross_entropy_with_logits(self.model.forward_wr_batch(wr_b), bw)
                 else:
                     wr_loss = torch.tensor(0.0, device=self.device)
 
@@ -435,7 +435,7 @@ class UnifiedTrainer:
 
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.adapter.raw_model.parameters(), 1.0)
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
                 optimizer.step()
                 scheduler.step()
 
@@ -479,8 +479,7 @@ class UnifiedTrainer:
                     "epoch": epoch - 1,
                     "best_val_metric": best_score,
                     "best_metrics": best_metrics,
-                    # Unwrapped raw state_dict stays 100% compatible with FastAPI predictor.py
-                    "model_state_dict": self.adapter.raw_model.state_dict(),
+                    "model_state_dict": self.model.state_dict(),
                     "model_key": self.model_key,
                     "architecture": {
                         "num_champions": C,
@@ -556,10 +555,10 @@ def benchmark_models(
         # Pre-v3 legacy checkpoints (mlp, transformer) were trained on left-packed unordered slots
         if key in ("mlp", "transformer"):
             overrides["pack_slots"] = True
-        adapter = build_model(key, ctx, **overrides)
-        adapter.raw_model.load_state_dict(sd)
-        adapter.to(dev).eval()
-        m = evaluate_adapter(adapter, data, dev, batch_size=1024, seed=123, max_val_samples=max_val_samples)
+        model = build_model(key, ctx, **overrides)
+        model.load_state_dict(sd)
+        model.to(dev).eval()
+        m = evaluate_model(model, data, dev, batch_size=1024, seed=123, max_val_samples=max_val_samples)
         results[key] = m
         print(
             f"{key:12s} | RolePick@1/5/10={m['role_pick_top1']:.2%}/{m['role_pick_top5']:.2%}/{m['role_pick_top10']:.2%} "

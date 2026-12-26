@@ -20,11 +20,13 @@ All priors are stored as registered buffers, making checkpoints 100% self-contai
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from src.ML_models.base import LegacyTupleDraftModel
 
 
 def _build_edge_type_matrix() -> torch.Tensor:
@@ -173,8 +175,10 @@ class AttentivePool(nn.Module):
         return pooled * has_any.float()
 
 
-class DraftGraphNet(nn.Module):
+class DraftGraphNet(LegacyTupleDraftModel):
     """Heterogeneous Pairwise Interaction Graph Neural Network for LoL Drafts."""
+
+    needs_x_static = False
 
     def __init__(
         self,
@@ -580,3 +584,21 @@ class DraftGraphNet(nn.Module):
         )
 
         return champ_logits, role_logits, wr_logits
+
+    def predict_api(
+        self, tensors: Dict[str, torch.Tensor], *, otp_penalty: float = 0.18, **kwargs: Any
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return self(
+            tensors["X"],
+            tensors["bp"],
+            tensors["rp"],
+            tensors["bb"],
+            tensors["rb"],
+            tensors["champ_availability"],
+            tensors["blue_roles_available"],
+            tensors["red_roles_available"],
+            tensors["step"],
+            tensors["next_side"],
+            tensors["next_phase"],
+            otp_penalty=otp_penalty,
+        )

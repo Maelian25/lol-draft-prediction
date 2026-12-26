@@ -2,10 +2,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.ML_models.utils import head_mlp
+from src.ML_models.base import LegacyTupleDraftModel, head_mlp
 
 
-class DraftTransformer(nn.Module):
+class DraftTransformer(LegacyTupleDraftModel):
     def __init__(
         self,
         num_champions,
@@ -20,6 +20,7 @@ class DraftTransformer(nn.Module):
         super().__init__()
 
         self.d_model = d_model
+        self.num_champions = num_champions
         self.pad_idx = num_champions
 
         # Champion, slot position, segment (bp/rp/bb/rb), step, side, and phase embeddings
@@ -151,13 +152,9 @@ class DraftTransformer(nn.Module):
 
         # Select pick or ban head per sample and mask unavailable choices
         champ_logits = torch.where(phase.view(-1, 1) == 1, pick_logits, ban_logits)
-        champ_logits = self.__apply_mask(champ_logits, champ_mask)
+        champ_logits = self.apply_mask(champ_logits, champ_mask)
 
         final_role_mask = torch.where(side.view(-1, 1) == 1, b_role_mask, r_role_mask)
-        role_logits = self.__apply_mask(role_logits, final_role_mask)
+        role_logits = self.apply_mask(role_logits, final_role_mask)
 
         return champ_logits, role_logits, wr_pred
-
-    def __apply_mask(self, logits: torch.Tensor, mask: torch.Tensor):
-        unavailable = mask == 0
-        return logits.masked_fill(unavailable, -1.0e9)

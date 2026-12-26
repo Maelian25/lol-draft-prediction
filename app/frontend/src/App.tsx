@@ -69,13 +69,9 @@ function AppRoutesShell() {
     toastMessage,
   } = useDraft()
 
-  // Sync active surface with route so Live stays instant/manual and Arena enables modes/Fearless/clock
   useEffect(() => {
-    if (location.pathname.startsWith('/arena')) {
-      setActiveSurface('arena')
-    } else {
-      setActiveSurface('live')
-    }
+    setActiveSurface(location.pathname.startsWith('/arena') ? 'arena' : 'live')
+    window.scrollTo({ top: 0 })
   }, [location.pathname, setActiveSurface])
 
   const isDraftRoute =
@@ -83,31 +79,11 @@ function AppRoutesShell() {
 
   const quickActions: QuickAction[] = useMemo(
     () => [
-      {
-        id: 'go-live',
-        label: t.navSimulator,
-        onTrigger: () => navigate('/'),
-      },
-      {
-        id: 'go-arena',
-        label: t.navArena,
-        onTrigger: () => navigate('/arena'),
-      },
-      {
-        id: 'go-champions',
-        label: t.navChampions,
-        onTrigger: () => navigate('/champions'),
-      },
-      {
-        id: 'go-models',
-        label: t.navModels,
-        onTrigger: () => navigate('/models'),
-      },
-      {
-        id: 'go-account',
-        label: t.navAccount,
-        onTrigger: () => navigate('/account'),
-      },
+      { id: 'go-live', label: t.navSimulator, onTrigger: () => navigate('/') },
+      { id: 'go-arena', label: t.navArena, onTrigger: () => navigate('/arena') },
+      { id: 'go-champions', label: t.navChampions, onTrigger: () => navigate('/champions') },
+      { id: 'go-models', label: t.navModels, onTrigger: () => navigate('/models') },
+      { id: 'go-account', label: t.navAccount, onTrigger: () => navigate('/account') },
       {
         id: 'auto-ai',
         label: t.autoAi,
@@ -147,8 +123,9 @@ function AppRoutesShell() {
         label: t.cmdSwitchModel,
         disabled: models.length < 2,
         onTrigger: () => {
-          const other = models.find((m) => m.id !== selectedModelId)
-          if (other) setSelectedModelId(other.id)
+          const idx = models.findIndex((m) => m.id === selectedModelId)
+          const next = models[(idx + 1) % models.length]
+          if (next) setSelectedModelId(next.id)
         },
       },
       {
@@ -156,18 +133,8 @@ function AppRoutesShell() {
         label: t.cmdSwitchLang,
         onTrigger: () => setLang(lang === 'fr' ? 'en' : 'fr'),
       },
-      {
-        id: 'switch-theme',
-        label: t.cmdSwitchTheme,
-        onTrigger: toggleTheme,
-      },
-      {
-        id: 'reset',
-        label: t.reset,
-        onTrigger: () => {
-          handleReset()
-        },
-      },
+      { id: 'switch-theme', label: t.cmdSwitchTheme, onTrigger: toggleTheme },
+      { id: 'reset', label: t.reset, onTrigger: handleReset },
     ],
     [
       t,

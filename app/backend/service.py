@@ -14,7 +14,8 @@ import pandas as pd
 import requests
 import torch
 
-from src.ML_training.utils import expand_mask
+from src.ML_models.base import BaseDraftModel
+from src.training.common import expand_mask
 from src.training.registry import ModelContext, ModelSpec, list_api_specs
 from src.utils.champions_helper import champ_id_to_idx_map, get_num_champions
 from src.utils.logger_config import get_logger
@@ -290,7 +291,7 @@ class DraftEngine:
         self.device = device or get_inference_device()
         self.hub = ArtifactHub(models_dir=models_dir)
         self.specs: Dict[int, ModelSpec] = {}
-        self.models: Dict[int, torch.nn.Module] = {}
+        self.models: Dict[int, BaseDraftModel] = {}
         self.metadata: Dict[int, Dict[str, Any]] = {}
         self._wr_ensemble: Optional[Dict[str, torch.Tensor]] = None
         self._wr_attempted = False
@@ -313,8 +314,7 @@ class DraftEngine:
                 num_regions=int(arch.get("num_regions", 3)),
                 num_tiers=int(arch.get("num_tiers", 3)),
             )
-            adapter = spec.builder(ctx, **arch)
-            model = adapter.raw_model
+            model = spec.builder(ctx, **arch)
 
             loaded = False
             if sd is not None:
@@ -379,8 +379,7 @@ class DraftEngine:
         with torch.no_grad():
             tensors, id2idx = preprocess_input(data, device=self.device)
             scores = compute_draft_scores(data.current_blue_picks, data.current_red_picks)
-            cl, rl, wl = spec.api_predict(
-                model,
+            cl, rl, wl = model.predict_api(
                 tensors,
                 otp_penalty=data.otp_penalty,
                 wr_boost=data.wr_boost,

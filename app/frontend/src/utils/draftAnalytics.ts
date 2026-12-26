@@ -1,11 +1,326 @@
 import type { TranslationDict } from '../i18n/translations'
-import type { Champion, ChampionInfo, PickSlot } from '../types/draft'
+import type {
+  Champion,
+  ChampionInfo,
+  ChampionMetaEntry,
+  DraftMode,
+  DraftState,
+  DraftStep,
+  PickSlot,
+  PredictionResponse,
+  RoleIndex,
+  SavedDraft,
+  Side,
+  WinratePoint,
+} from '../types/draft'
 
-/**
- * Normalize a champion's Attack / Magic / Defense / Difficulty scores (1..10).
- * Some newer Data Dragon entries (e.g., Akshan) ship with 0/0/0/0 in Riot's JSON,
- * so we synthesize accurate fallbacks from tags.
- */
+/* ---- Shared Constants ---- */
+
+export const ROLES_LIST: readonly RoleIndex[] = [0, 1, 2, 3, 4]
+
+export const CHAMPION_CLASSES = [
+  'Fighter',
+  'Tank',
+  'Mage',
+  'Assassin',
+  'Marksman',
+  'Support',
+] as const
+
+export const CLASS_FILTERS = ['All', ...CHAMPION_CLASSES] as const
+
+export type NumericStatKey =
+  | 'hp'
+  | 'mp'
+  | 'armor'
+  | 'spellblock'
+  | 'attackdamage'
+  | 'attackspeed'
+  | 'hpregen'
+  | 'attackrange'
+  | 'movespeed'
+  | 'ehpPhysical'
+  | 'ehpMagical'
+
+/* ---- Pure Draft State & Domain Operations ---- */
+
+export function createInitialDraft(): DraftState {
+  return {
+    step: 0,
+    blueBans: Array(5).fill(null),
+    redBans: Array(5).fill(null),
+    bluePicks: Array.from({ length: 5 }, () => ({ champion: null, role: null })),
+    redPicks: Array.from({ length: 5 }, () => ({ champion: null, role: null })),
+  }
+}
+
+export function computeAvailableRoles(picks: PickSlot[]): number[] {
+  const avail = [1, 1, 1, 1, 1]
+  for (const slot of picks) {
+    if (slot.champion && slot.role !== null) {
+      avail[slot.role] = 0
+    }
+  }
+  return avail
+}
+
+function pickFirstAvailableRole(
+  preferred: RoleIndex | undefined,
+  available: number[]
+): RoleIndex {
+  if (preferred !== undefined && available[preferred] === 1) {
+    return preferred
+  }
+  const idx = available.findIndex((v) => v === 1)
+  return (idx >= 0 ? idx : 0) as RoleIndex
+}
+
+export function pickBestRoleForChampion(
+  champId: number,
+  available: number[],
+  metaMap: Record<string, ChampionMetaEntry>,
+  preferred?: RoleIndex,
+  explicitOverride?: RoleIndex
+): RoleIndex {
+  if (explicitOverride !== undefined) return explicitOverride
+  const entry = metaMap[String(champId)]
+  if (entry && entry.role_distribution.length === 5) {
+    let bestRole: RoleIndex | null = null
+    let bestShare = -1
+    for (let i = 0; i < 5; i++) {
+      if (available[i] === 1 && entry.role_distribution[i] > bestShare) {
+        bestShare = entry.role_distribution[i]
+        bestRole = i as RoleIndex
+      }
+    }
+    if (bestRole !== null && bestShare > 0.02) return bestRole
+    if (entry.primary_role !== null && available[entry.primary_role] === 1) {
+      return entry.primary_role
+    }
+  }
+  return pickFirstAvailableRole(preferred, available)
+}
+
+export function applyDraftCommit(
+  draft: DraftState,
+  currentStep: DraftStep,
+  champ: Champion,
+  championsMeta: Record<string, ChampionMetaEntry>,
+  preferredRole?: RoleIndex,
+  roleOverride?: RoleIndex
+): DraftState {
+  const nextDraft: DraftState = {
+    step: draft.step + 1,
+    blueBans: [...draft.blueBans],
+    redBans: [...draft.redBans],
+    bluePicks: draft.bluePicks.map((p) => ({ ...p })),
+    redPicks: draft.redPicks.map((p) => ({ ...p })),
+  }
+
+  if (currentStep.phase === 'ban') {
+    const bans = currentStep.side === 'blue' ? nextDraft.blueBans : nextDraft.redBans
+    bans[currentStep.slotIndex] = champ
+  } else {
+    const sourcePicks = currentStep.side === 'blue' ? draft.bluePicks : draft.redPicks
+    const targetPicks = currentStep.side === 'blue' ? nextDraft.bluePicks : nextDraft.redPicks
+    const avail = computeAvailableRoles(sourcePicks)
+    const role = pickBestRoleForChampion(
+      champ.id,
+      avail,
+      championsMeta,
+      preferredRole,
+      roleOverride
+    )
+    targetPicks[currentStep.slotIndex] = { champion: champ, role }
+  }
+
+  return nextDraft
+}
+
+export function swapOrAssignRole(
+  draft: DraftState,
+  side: Side,
+  slotIndex: number,
+  newRole: RoleIndex
+): DraftState {
+  const key = side === 'blue' ? 'bluePicks' : 'redPicks'
+  const currentRole = draft[key][slotIndex].role
+  const existingIdx = draft[key].findIndex(
+    (p, i) => i !== slotIndex && p.champion !== null && p.role === newRole
+  )
+  const updated = draft[key].map((p, i) => {
+    if (i === slotIndex) return { ...p, role: newRole }
+    if (i === existingIdx && currentRole !== null) return { ...p, role: currentRole }
+    return p
+  })
+  return { ...draft, [key]: updated }
+}
+
+export function encodeDraftToHash(draft: DraftState): string {
+  const compact = {
+    s: draft.step,
+    bb: draft.blueBans.map((c) => c?.id ?? null),
+    rb: draft.redBans.map((c) => c?.id ?? null),
+    bp: draft.bluePicks.map((p) => (p.champion ? [p.champion.id, p.role] : null)),
+    rp: draft.redPicks.map((p) => (p.champion ? [p.champion.id, p.role] : null)),
+  }
+  return `#draft=${btoa(JSON.stringify(compact))}`
+}
+
+export function hydrateDraftFromHash(
+  hash: string,
+  championsById: Map<number, Champion>
+): DraftState | null {
+  if (!hash.startsWith('#draft=')) return null
+  try {
+    const payload = JSON.parse(atob(hash.slice(7)))
+    const mapChamp = (id: number | null) => (id ? (championsById.get(id) ?? null) : null)
+    const pad5 = <T,>(items: T[], empty: () => T): T[] =>
+      Array.from({ length: 5 }, (_, i) => (i < items.length ? items[i] : empty()))
+    const mapPick = (entry: [number, RoleIndex | null] | null): PickSlot =>
+      entry
+        ? { champion: championsById.get(entry[0]) ?? null, role: entry[1] ?? null }
+        : { champion: null, role: null }
+
+    return {
+      step: Number(payload.s ?? 0),
+      blueBans: pad5((payload.bb ?? []).map(mapChamp), () => null),
+      redBans: pad5((payload.rb ?? []).map(mapChamp), () => null),
+      bluePicks: pad5((payload.bp ?? []).map(mapPick), () => ({ champion: null, role: null })),
+      redPicks: pad5((payload.rp ?? []).map(mapPick), () => ({ champion: null, role: null })),
+    }
+  } catch {
+    return null
+  }
+}
+
+export function filterFearlessPrediction(
+  res: PredictionResponse | null,
+  lockedIds: Set<number>
+): PredictionResponse | null {
+  if (!res || lockedIds.size === 0) return res
+  return {
+    ...res,
+    top_champions: res.top_champions.filter((id) => !lockedIds.has(id)),
+    recommendations: res.recommendations.filter((r) => !lockedIds.has(r.champion_id)),
+  }
+}
+
+export interface RecommendationItem {
+  champion: Champion
+  rank: number
+  prob: number
+}
+
+export function extractRecommendations(
+  prediction: PredictionResponse | null,
+  usedIds: Set<number>,
+  championsById: Map<number, Champion>,
+  limit = 5
+): RecommendationItem[] {
+  if (!prediction) return []
+  const out: RecommendationItem[] = []
+  const recs = prediction.recommendations
+  if (recs && recs.length > 0) {
+    for (const r of recs) {
+      if (usedIds.has(r.champion_id)) continue
+      const champ = championsById.get(r.champion_id)
+      if (!champ) continue
+      out.push({ champion: champ, rank: out.length + 1, prob: r.probability })
+      if (out.length >= limit) break
+    }
+    return out
+  }
+  for (const id of prediction.top_champions) {
+    if (usedIds.has(id)) continue
+    const champ = championsById.get(id)
+    if (!champ) continue
+    out.push({ champion: champ, rank: out.length + 1, prob: 0 })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+export function buildAiRankMap(
+  prediction: PredictionResponse | null,
+  usedIds: Set<number>,
+  limit = 12
+): Map<number, { rank: number; prob: number }> {
+  const map = new Map<number, { rank: number; prob: number }>()
+  if (!prediction) return map
+  const recs = prediction.recommendations
+  if (recs && recs.length > 0) {
+    let rank = 1
+    for (const r of recs) {
+      if (usedIds.has(r.champion_id)) continue
+      map.set(r.champion_id, { rank, prob: r.probability })
+      rank += 1
+      if (rank > limit) break
+    }
+    return map
+  }
+  let rank = 1
+  for (const id of prediction.top_champions) {
+    if (usedIds.has(id)) continue
+    map.set(id, { rank, prob: 0 })
+    rank += 1
+    if (rank > limit) break
+  }
+  return map
+}
+
+export function buildSavedDraftEntry(params: {
+  draft: DraftState
+  winrateHistory: WinratePoint[]
+  blueWinrate: number
+  modelLabel: string
+  activeSurface: 'live' | 'arena'
+  mode: DraftMode
+  sourceOverride?: SavedDraft['source']
+}): SavedDraft {
+  const inferredSource: SavedDraft['source'] =
+    params.sourceOverride ??
+    (params.activeSurface === 'live'
+      ? 'live'
+      : params.mode === 'ai_vs_ai'
+        ? 'arena_sim'
+        : params.mode === 'solo'
+          ? 'live'
+          : 'arena_ai')
+
+  const result: SavedDraft['result'] =
+    params.blueWinrate >= 0.505
+      ? 'blue_win'
+      : params.blueWinrate <= 0.495
+        ? 'red_win'
+        : 'even'
+
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+    modelLabel: params.modelLabel,
+    blueWinrate: params.blueWinrate,
+    source: inferredSource,
+    result,
+    draft: params.draft,
+    winrateHistory: params.winrateHistory,
+  }
+}
+
+export function downloadJson(filename: string, payload: unknown): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/* ---- Champion Combat, Level Scaling & Team Tactical Profile ---- */
+
 export function getChampionCombatInfo(champ: Champion): ChampionInfo {
   const raw = champ.info
   if (raw && raw.attack + raw.magic + raw.defense > 0) {
@@ -58,6 +373,13 @@ export function getChampionCombatInfo(champ: Champion): ChampionInfo {
   return { attack, defense, magic, difficulty }
 }
 
+export function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: string } {
+  const info = getChampionCombatInfo(champ)
+  if (info.attack >= info.magic + 2) return { label: 'AD', cls: 'ad' }
+  if (info.magic >= info.attack + 2) return { label: 'AP', cls: 'ap' }
+  return { label: 'MIX', cls: 'mix' }
+}
+
 export function isRangedChampion(champ: Champion): boolean {
   const range = champ.stats?.attackrange ?? 0
   if (range > 0) return range >= 325
@@ -101,58 +423,46 @@ export function computeScaledStats(
   const s = champ.stats
   const g = riotLevelGrowthFactor(level)
 
-  const baseHp = s?.hp ?? 0
-  const hpPl = s?.hpperlevel ?? 0
-  const hp = baseHp + hpPl * g
+  const hpPerLevel = s?.hpperlevel ?? 0
+  const hp = (s?.hp ?? 0) + hpPerLevel * g
 
-  const baseMp = s?.mp ?? 0
-  const mpPl = s?.mpperlevel ?? 0
-  const mp = baseMp + mpPl * g
+  const mpPerLevel = s?.mpperlevel ?? 0
+  const mp = (s?.mp ?? 0) + mpPerLevel * g
 
-  const baseArm = s?.armor ?? 0
-  const armPl = s?.armorperlevel ?? 0
-  const armor = baseArm + armPl * g
+  const armorPerLevel = s?.armorperlevel ?? 0
+  const armor = (s?.armor ?? 0) + armorPerLevel * g
 
-  const baseMr = s?.spellblock ?? 0
-  const mrPl = s?.spellblockperlevel ?? 0
-  const spellblock = baseMr + mrPl * g
+  const spellblockPerLevel = s?.spellblockperlevel ?? 0
+  const spellblock = (s?.spellblock ?? 0) + spellblockPerLevel * g
 
-  const baseHpr = s?.hpregen ?? 0
-  const hprPl = s?.hpregenperlevel ?? 0
-  const hpregen = baseHpr + hprPl * g
+  const hpregenPerLevel = s?.hpregenperlevel ?? 0
+  const hpregen = (s?.hpregen ?? 0) + hpregenPerLevel * g
 
-  const baseAd = s?.attackdamage ?? 0
-  const adPl = s?.attackdamageperlevel ?? 0
-  const attackdamage = baseAd + adPl * g
-
-  const baseAs = s?.attackspeed ?? 0.625
-  const asPl = s?.attackspeedperlevel ?? 0
-  const attackspeed = baseAs * (1 + (asPl / 100) * g)
+  const attackdamage = (s?.attackdamage ?? 0) + (s?.attackdamageperlevel ?? 0) * g
+  const attackspeedPerLevel = s?.attackspeedperlevel ?? 0
+  const attackspeed = (s?.attackspeed ?? 0.625) * (1 + (attackspeedPerLevel / 100) * g)
 
   const movespeed = s?.movespeed ?? 0
   const attackrange = s?.attackrange ?? 0
 
-  const ehpPhysical = hp * (1 + armor / 100)
-  const ehpMagical = hp * (1 + spellblock / 100)
-
   return {
     hp,
-    hpPerLevel: hpPl,
+    hpPerLevel,
     mp,
-    mpPerLevel: mpPl,
+    mpPerLevel,
     armor,
-    armorPerLevel: armPl,
+    armorPerLevel,
     spellblock,
-    spellblockPerLevel: mrPl,
+    spellblockPerLevel,
     hpregen,
-    hpregenPerLevel: hprPl,
+    hpregenPerLevel,
     attackdamage,
     attackspeed,
-    attackspeedPerLevel: asPl,
+    attackspeedPerLevel,
     movespeed,
     attackrange,
-    ehpPhysical,
-    ehpMagical,
+    ehpPhysical: hp * (1 + armor / 100),
+    ehpMagical: hp * (1 + spellblock / 100),
   }
 }
 
@@ -260,7 +570,7 @@ export function analyzeTeamProfile(
   }
 }
 
-/* ---- Shared UI Formatters (single source of truth across pages & boards) ---- */
+/* ---- Shared UI Formatters ---- */
 
 export function shortModelLabel(label: string): string {
   const lower = label.toLowerCase()
@@ -298,4 +608,27 @@ export function formatKVValue(v: string | number | boolean | undefined): string 
   if (v === undefined) return '—'
   if (typeof v === 'boolean') return v ? 'true' : 'false'
   return String(v)
+}
+
+export function formatStatNumber(key: NumericStatKey, val: number): string {
+  if (key === 'attackspeed') return val.toFixed(3)
+  if (key === 'hpregen') return val.toFixed(1)
+  if (key === 'armor' || key === 'spellblock' || key === 'attackdamage') {
+    return val >= 100 ? Math.round(val).toString() : (Math.round(val * 10) / 10).toString()
+  }
+  return Math.round(val).toLocaleString()
+}
+
+export function formatDelta(key: NumericStatKey, diff: number): string {
+  const sign = diff > 0 ? '+' : ''
+  if (key === 'attackspeed') return `${sign}${diff.toFixed(3)}`
+  if (key === 'hpregen') return `${sign}${diff.toFixed(1)}`
+  if (key === 'armor' || key === 'spellblock' || key === 'attackdamage') {
+    return `${sign}${Math.round(diff * 10) / 10}`
+  }
+  return `${sign}${Math.round(diff)}`
+}
+
+export function tierClass(tier: ChampionMetaEntry['tier']): string {
+  return `tier-${tier.replace('+', 'plus').toLowerCase()}`
 }

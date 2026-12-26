@@ -51,9 +51,9 @@ def test_model_shapes_mlp_and_transformer():
     engine = DraftEngine(device=device)
     engine.load()
 
-    # Run forward passes through polymorphic registry hooks and assert shapes
+    # Run forward passes through polymorphic BaseDraftModel.predict_api() and assert shapes
     for mid in (1, 2):
-        out = engine.specs[mid].api_predict(engine.models[mid], tensors)
+        out = engine.models[mid].predict_api(tensors)
 
         champ_logits, role_logits, wr_logits = out
 

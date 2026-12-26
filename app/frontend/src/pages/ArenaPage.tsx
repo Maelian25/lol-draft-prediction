@@ -25,6 +25,48 @@ const SERIES_OPTIONS: { value: SeriesFormat; label: string }[] = [
   { value: 'bo5', label: 'Bo5 Fearless' },
 ]
 
+function SegmentedGroup<T extends string | number>({
+  ariaLabel,
+  layoutId,
+  value,
+  options,
+  onChange,
+}: {
+  ariaLabel: string
+  layoutId: string
+  value: T
+  options: { value: T; label: string; title?: string }[]
+  onChange: (val: T) => void
+}) {
+  return (
+    <div className="seg-group" role="tablist" aria-label={ariaLabel}>
+      {options.map((opt) => {
+        const active = value === opt.value
+        return (
+          <button
+            key={String(opt.value)}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`seg-btn ${active ? 'active' : ''}`}
+            onClick={() => onChange(opt.value)}
+            title={opt.title}
+          >
+            {active && (
+              <motion.span
+                layoutId={layoutId}
+                className="seg-pill-bg"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ArenaPage() {
   const {
     lang,
@@ -62,36 +104,13 @@ export function ArenaPage() {
     icon: typeof Layers
     accent?: 'blue' | 'red'
   }[] = [
-    {
-      id: 'solo',
-      title: t.modeSolo,
-      desc: t.arenaSoloDesc,
-      icon: Layers,
-    },
-    {
-      id: 'vs_ai_blue',
-      title: t.modeBlueAi,
-      desc: t.arenaBlueAiDesc,
-      icon: Swords,
-      accent: 'blue',
-    },
-    {
-      id: 'vs_ai_red',
-      title: t.modeRedAi,
-      desc: t.arenaRedAiDesc,
-      icon: Swords,
-      accent: 'red',
-    },
-    {
-      id: 'ai_vs_ai',
-      title: t.modeAiVsAi,
-      desc: t.arenaSimDesc,
-      icon: Cpu,
-    },
+    { id: 'solo', title: t.modeSolo, desc: t.arenaSoloDesc, icon: Layers },
+    { id: 'vs_ai_blue', title: t.modeBlueAi, desc: t.arenaBlueAiDesc, icon: Swords, accent: 'blue' },
+    { id: 'vs_ai_red', title: t.modeRedAi, desc: t.arenaRedAiDesc, icon: Swords, accent: 'red' },
+    { id: 'ai_vs_ai', title: t.modeAiVsAi, desc: t.arenaSimDesc, icon: Cpu },
   ]
 
-  const activeModeLabel =
-    modeCards.find((m) => m.id === mode)?.title ?? t.modeSolo
+  const activeModeLabel = modeCards.find((m) => m.id === mode)?.title ?? t.modeSolo
 
   const handleLaunch = (fresh: boolean) => {
     if (fresh && draft.step > 0) handleReset()
@@ -152,7 +171,6 @@ export function ArenaPage() {
                 )
               })}
 
-              {/* Prepared Phase 2 card: Vs Friend */}
               <button
                 type="button"
                 className="arena-mode-card is-preview"
@@ -187,64 +205,33 @@ export function ArenaPage() {
               )}
             </AnimatePresence>
 
-            {/* Compact Configuration Row */}
             <div className="arena-config-card">
               <div className="arena-config-items">
                 <div className="arena-cfg-group">
                   <span className="arena-cfg-label">{t.arenaSeriesLabel}</span>
-                  <div className="seg-group" role="tablist" aria-label={t.arenaSeriesLabel}>
-                    {SERIES_OPTIONS.map((opt) => {
-                      const active = seriesFormat === opt.value
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          className={`seg-btn ${active ? 'active' : ''}`}
-                          onClick={() => changeSeriesFormat(opt.value)}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="arena-series-pill"
-                              className="seg-pill-bg"
-                              transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                            />
-                          )}
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <SegmentedGroup
+                    ariaLabel={t.arenaSeriesLabel}
+                    layoutId="arena-series-pill"
+                    value={seriesFormat}
+                    options={SERIES_OPTIONS}
+                    onChange={changeSeriesFormat}
+                  />
                 </div>
 
                 {models.length > 0 && (
                   <div className="arena-cfg-group">
                     <span className="arena-cfg-label">{t.arenaModelLabel}</span>
-                    <div className="seg-group" role="tablist" aria-label={t.arenaModelLabel}>
-                      {models.map((m) => {
-                        const active = m.id === selectedModelId
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            className={`seg-btn ${active ? 'active' : ''}`}
-                            onClick={() => setSelectedModelId(m.id)}
-                          >
-                            {active && (
-                              <motion.span
-                                layoutId="arena-model-pill"
-                                className="seg-pill-bg"
-                                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                              />
-                            )}
-                            {shortModelLabel(m.label)}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <SegmentedGroup
+                      ariaLabel={t.arenaModelLabel}
+                      layoutId="arena-model-pill"
+                      value={selectedModelId}
+                      options={models.map((m) => ({
+                        value: m.id,
+                        label: shortModelLabel(m.label),
+                        title: m.label,
+                      }))}
+                      onChange={setSelectedModelId}
+                    />
                   </div>
                 )}
 
@@ -321,7 +308,6 @@ export function ArenaPage() {
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           >
-            {/* Compact Live Arena Control Bar */}
             <div className="arena-live-bar">
               <div className="arena-live-left">
                 <button

@@ -49,27 +49,28 @@ upload-dataset --patches 16.23 16.24
 # Fit calibrated antisymmetric winrate ensemble (exact Leave-One-Out + OneHot-Role)
 .venv/bin/python -m src.v3.winrate_ensemble
 
-# Train DraftV3Net (MPS, CUDA, or CPU) and export to app/backend/models/v3_model.pth
-.venv/bin/python -m src.v3.train --epochs 12 --batch-size 1024 --label-smoothing 0.0 --export-backend
+# Train DraftV3Net via UnifiedTrainer (MPS, CUDA, or CPU) and export to app/backend/models/v3_model.pth
+.venv/bin/python -m src.training --model v3 --epochs 12 --batch-size 1024 --export-backend
 ```
 
 Important training notes:
-- Keep `--label-smoothing 0.0` when logits are masked with `-1e4`; nonzero label smoothing adds phantom loss on unavailable champions.
+- `src/training/common.py` uses `masked_label_smoothed_ce` so any label smoothing stays restricted to available champions instead of leaking loss onto `-1e4` masked logits.
 - Keep winrate evaluation on `data/v3/wr_ensemble.pt` (exact Leave-One-Out target encoding prevents rare-pair overfitting that inflates in-sample logloss).
 
-## 5. Retrain legacy models (DraftGraphNet, DraftTransformer, DraftMLP)
+## 5. Retrain comparison models (DraftGraphNet, DraftTransformer, DraftMLP)
 
-All three legacy models still run alongside DraftV3 in the backend and UI.
+All four models share `UnifiedTrainer` (`src/training/trainer.py`) and run side-by-side in the backend and UI.
 
 ```bash
-# Build legacy matrices and game_states (from local JSONs or --from-hf)
+# Optional: rebuild legacy synergy/counter matrices for telemetry and draft scores
 analyze --patches 16.23 16.24 --no-plots --rebuild
 
-# Train one or all legacy architectures
-train --model graphnet --rebuild
-train --model transformer --rebuild
-train --model mlp --rebuild
-train --patches 16.23 16.24 --model all --rebuild
+# Train any model or all 4 through UnifiedTrainer
+train --model v3
+train --model graphnet
+train --model transformer
+train --model mlp
+train --model all
 ```
 
 Exported checkpoints land in:
@@ -99,7 +100,7 @@ dev
 Run tests and linters:
 
 ```bash
-.venv/bin/pytest tests/test_v3.py tests/test_graph_net.py app/backend/tests/test_api.py -v
+.venv/bin/pytest tests/ app/backend/tests/ -v
 npm --prefix app/frontend run build
 lint
 ```

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, ChevronUp, Shield } from 'lucide-react'
+import type { TranslationDict } from '../../i18n/translations'
 import {
   ROLE_LABELS,
   type Champion,
@@ -9,19 +10,14 @@ import {
   type RoleIndex,
   type Side,
 } from '../../types/draft'
-import type { TranslationDict } from '../../i18n/translations'
-import { getChampionCombatInfo, type TeamTacticalProfile } from '../../utils/draftAnalytics'
+import {
+  ROLES_LIST,
+  getDamageTag,
+  type TeamTacticalProfile,
+} from '../../utils/draftAnalytics'
 import { RoleIcon } from '../RoleIcon'
 
-const ROLES_LIST: RoleIndex[] = [0, 1, 2, 3, 4]
 const SPRING_LOCK = { type: 'spring' as const, stiffness: 420, damping: 32 }
-
-export function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: string } {
-  const info = getChampionCombatInfo(champ)
-  if (info.attack >= info.magic + 2) return { label: 'AD', cls: 'ad' }
-  if (info.magic >= info.attack + 2) return { label: 'AP', cls: 'ap' }
-  return { label: 'MIX', cls: 'mix' }
-}
 
 interface TeamColumnProps {
   side: Side
@@ -101,6 +97,7 @@ export function TeamColumn({
             const displayChamp = champ ?? (showPreview ? previewChampion : null)
             const dmg = champ ? getDamageTag(champ) : null
             const pickCode = `${isBlue ? 'B' : 'R'}${idx + 1}`
+            const menuOpen = openRoleMenu?.side === side && openRoleMenu?.idx === idx
 
             return (
               <div
@@ -135,18 +132,14 @@ export function TeamColumn({
                         <div className="role-popover-anchor">
                           <button
                             type="button"
-                            className={`role-pill-btn ${
-                              openRoleMenu?.side === side && openRoleMenu?.idx === idx
-                                ? 'is-open'
-                                : ''
-                            }`}
+                            className={`role-pill-btn ${menuOpen ? 'is-open' : ''}`}
                             onClick={() =>
                               setOpenRoleMenu((cur) =>
                                 cur?.side === side && cur?.idx === idx ? null : { side, idx }
                               )
                             }
                             aria-label={`${champ.name} role`}
-                            aria-expanded={openRoleMenu?.side === side && openRoleMenu?.idx === idx}
+                            aria-expanded={menuOpen}
                           >
                             <RoleIcon role={slot.role ?? (idx as RoleIndex)} size={11} />
                             <span>{ROLE_LABELS[slot.role ?? (idx as RoleIndex)]}</span>
@@ -154,7 +147,7 @@ export function TeamColumn({
                           </button>
 
                           <AnimatePresence>
-                            {openRoleMenu?.side === side && openRoleMenu?.idx === idx && (
+                            {menuOpen && (
                               <motion.div
                                 className={`role-popover ${isBlue ? 'align-left' : 'align-right'}`}
                                 initial={{ opacity: 0, y: 4, scale: 0.96 }}
@@ -165,7 +158,8 @@ export function TeamColumn({
                               >
                                 {ROLES_LIST.map((r) => {
                                   const current = (slot.role ?? idx) === r
-                                  const share = championsMeta[String(champ.id)]?.role_distribution?.[r]
+                                  const share =
+                                    championsMeta[String(champ.id)]?.role_distribution?.[r]
                                   const pct =
                                     share !== undefined && share >= 0.03
                                       ? `${Math.round(share * 100)}%`

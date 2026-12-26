@@ -1,124 +1,53 @@
-import os
-import shutil
+"""Unified training pipeline entrypoint routing all models through `UnifiedTrainer`."""
 
-from src.ML_models.draft_MLP import DraftMLPModel
-from src.ML_models.draft_transformer import DraftTransformer
-from src.ML_training.trainer import TrainerClass
-from src.ML_training.utils import preprocess_and_save
-from src.utils.champions_helper import get_num_champions
-from src.utils.constants import MLP_CHECKPOINTS, TRANSFORMER_CHECKPOINTS
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from src.training.registry import list_models
+from src.training.trainer import UnifiedTrainer
 from src.utils.logger_config import get_logger
 
 logger = get_logger("training", "training.log")
 
+MATCHES_V3_PATH = "data/v3/matches_v3.pt"
+PRIORS_V3_PATH = "data/v3/priors_v3.pt"
 
-def _export_best_backend_model(ckpt_dir: str, model_choice: str) -> None:
-    """Copy the latest/best checkpoint to app/backend/models/{model_choice}_model.pth."""
-    if not os.path.isdir(ckpt_dir):
-        return
-    pth_files = [
-        os.path.join(ckpt_dir, f)
-        for f in os.listdir(ckpt_dir)
-        if f.endswith(".pth")
-    ]
-    if not pth_files:
-        return
-    best_ckpt = max(pth_files, key=os.path.getmtime)
-    backend_dir = "./app/backend/models"
-    os.makedirs(backend_dir, exist_ok=True)
-    target = os.path.join(backend_dir, f"{model_choice}_model.pth")
-    shutil.copy2(best_ckpt, target)
-    logger.info(f"Exported best {model_choice} checkpoint ({best_ckpt}) -> {target}")
+
+def ensure_v3_artifacts(rebuild: bool = False) -> None:
+    """Build clean role-slotted dataset & leak-free priors when missing or `--rebuild`."""
+    if rebuild or not os.path.exists(MATCHES_V3_PATH):
+        from src.v3.dataset import build_v3_dataset
+
+        logger.info("Building clean role-slotted dataset -> %s", MATCHES_V3_PATH)
+        build_v3_dataset(out_path=MATCHES_V3_PATH)
+
+    if rebuild or not os.path.exists(PRIORS_V3_PATH):
+        from src.v3.features import build_v3_priors
+
+        logger.info("Building leak-free domain priors -> %s", PRIORS_V3_PATH)
+        build_v3_priors(matches_path=MATCHES_V3_PATH, out_path=PRIORS_V3_PATH)
 
 
 def run_training(
-    matches_states,
-    rebuild: bool = True,
+    matches_states: Any = None,
+    rebuild: bool = False,
     model_choice: str = "v3",
     load_from_checkpoint: bool = False,
-    use_unified: bool = True,
-):
-    """Prepare models and run training pipelines.
+) -> dict[str, Any]:
+    """Train any registered architecture (`v3`, `graphnet`, `transformer`, `mlp`, ...) via `UnifiedTrainer`."""
+    del matches_states, load_from_checkpoint  # kept in signature for CLI backward compatibility
+    key = model_choice.lower().strip()
+    if key not in list_models():
+        raise ValueError(f"Unknown model '{model_choice}'. Available: {list_models()}")
 
-    When `use_unified=True` (default) and `data/v3/{matches_v3,priors_v3}.pt` exist,
-    routes every model (`v3`, `graphnet`, `transformer`, `mlp`, or any registered model)
-    through the single `UnifiedTrainer`. Set `use_unified=False` for legacy pipelines.
-    """
-    v3_ready = os.path.exists("data/v3/matches_v3.pt") and os.path.exists(
-        "data/v3/priors_v3.pt"
+    ensure_v3_artifacts(rebuild=rebuild)
+    logger.info("Training '%s' via UnifiedTrainer", key)
+    trainer = UnifiedTrainer(
+        key,
+        matches_path=MATCHES_V3_PATH,
+        priors_path=PRIORS_V3_PATH,
+        export_backend=True,
     )
-    if use_unified and v3_ready:
-        from src.training.registry import list_models
-        from src.training.trainer import UnifiedTrainer
-
-        if model_choice in list_models():
-            logger.info("Routing '%s' through UnifiedTrainer", model_choice)
-            trainer = UnifiedTrainer(model_choice, export_backend=True)
-            trainer.train()
-            return
-
-    if model_choice == "graphnet":
-        from src.ML_training.train_graph_net import train_graph_net
-
-        train_graph_net(rebuild_cache=rebuild)
-        return
-
-    preprocess_and_save(matches_states, rebuild=rebuild)
-    num_champions = get_num_champions()
-    logger.info(f"Training {model_choice} with num_champions={num_champions}")
-
-    if model_choice == "mlp":
-        mlp_model = DraftMLPModel(
-            num_champions=num_champions,
-            num_roles=5,
-            mode="learnable",
-            embed_size=128,
-            hidden_dim=512,
-            num_res_blocks=4,
-            dropout=0.4,
-        )
-
-        mlp_trainer = TrainerClass(
-            model=mlp_model,
-            batch_size=512,
-            num_epochs=25,
-            base_lr=3e-4,
-            weight_decay=2.5e-2,
-            loss_weights_init=[-0.7, 0.0, 0.4],
-            experiment_name="draft_MLP_v10",
-            patience=6,
-            save_dir=MLP_CHECKPOINTS,
-            load_from_checkpoint=load_from_checkpoint,
-        )
-
-        mlp_trainer.train()
-        _export_best_backend_model(MLP_CHECKPOINTS, "mlp")
-        return
-
-    # default: transformer
-    transformer_model = DraftTransformer(
-        num_champions=num_champions,
-        num_roles=5,
-        dim_feedforward=768,
-        nhead=8,
-        d_model=256,
-        num_layers=4,
-        dropout=0.25,
-    )
-
-    transformer_trainer = TrainerClass(
-        model=transformer_model,
-        batch_size=512,
-        num_epochs=25,
-        base_lr=3e-4,
-        weight_decay=1.5e-2,
-        loss_weights_init=[-0.7, 0.0, 0.4],
-        grads_for_weights=True,
-        experiment_name="draft_transformer_v3",
-        patience=6,
-        save_dir=TRANSFORMER_CHECKPOINTS,
-        load_from_checkpoint=load_from_checkpoint,
-    )
-
-    transformer_trainer.train()
-    _export_best_backend_model(TRANSFORMER_CHECKPOINTS, "transformer")
+    return trainer.train()
