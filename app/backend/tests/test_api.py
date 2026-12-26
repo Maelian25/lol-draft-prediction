@@ -10,13 +10,13 @@ def test_health_models_champions_and_predict():
         assert health_resp.status_code == 200
         health_data = health_resp.json()
         assert health_data["status"] == "ok"
-        assert len(health_data["models"]) == 2
+        assert len(health_data["models"]) == 3
 
         # Models
         models_resp = client.get("/models")
         assert models_resp.status_code == 200
         models = models_resp.json()
-        assert {m["id"] for m in models} == {1, 2}
+        assert {m["id"] for m in models} == {1, 2, 3}
 
         # Champions
         champs_resp = client.get("/champions")
@@ -95,6 +95,6 @@ def test_models_overview():
         assert {"device", "generated_at", "models", "runs", "dataset"}.issubset(
             data.keys()
         )
-        assert {m["id"] for m in data["models"]} == {1, 2}
+        assert {m["id"] for m in data["models"]} == {1, 2, 3}
         assert isinstance(data["runs"], list)
         assert "available" in data["dataset"]

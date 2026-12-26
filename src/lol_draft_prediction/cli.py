@@ -266,6 +266,15 @@ def analyze_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
 
+    if args.model == "graphnet":
+        run_training(
+            None,
+            rebuild=args.rebuild,
+            model_choice="graphnet",
+            load_from_checkpoint=args.load_from_checkpoint,
+        )
+        return
+
     df_world = _load_external_dataset_if_requested(args)
     if df_world is None:
         df_world = scrape_world_data(
@@ -290,9 +299,9 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
     )
     parser.add_argument(
         "--model",
-        choices=["transformer", "mlp", "both"],
-        default="transformer",
-        help="Model to train: 'transformer' (default), 'mlp', or 'both'.",
+        choices=["graphnet", "transformer", "mlp", "both", "all"],
+        default="graphnet",
+        help="Model to train: 'graphnet' (default), 'transformer', 'mlp', 'both' (mlp+transformer), or 'all'.",
     )
     parser.add_argument(
         "--patches",
@@ -326,6 +335,15 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
 
+    if args.model == "graphnet":
+        run_training(
+            None,
+            rebuild=args.rebuild,
+            model_choice="graphnet",
+            load_from_checkpoint=args.load_from_checkpoint,
+        )
+        return
+
     df_world = _load_external_dataset_if_requested(args)
     if df_world is None:
         df_world = scrape_world_data(
@@ -340,7 +358,7 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
         plot=False,
         rebuild=args.rebuild,
     )
-    if args.model == "both":
+    if args.model in ("both", "all"):
         run_training(
             matches_states,
             rebuild=args.rebuild,
@@ -353,6 +371,13 @@ def train_cmd(argv: Optional[List[str]] = None) -> None:
             model_choice="transformer",
             load_from_checkpoint=args.load_from_checkpoint,
         )
+        if args.model == "all":
+            run_training(
+                None,
+                rebuild=args.rebuild,
+                model_choice="graphnet",
+                load_from_checkpoint=args.load_from_checkpoint,
+            )
     else:
         run_training(
             matches_states,
@@ -387,9 +412,9 @@ def pipeline_cmd(argv: Optional[List[str]] = None) -> None:
     )
     parser.add_argument(
         "--model",
-        choices=["transformer", "mlp", "both"],
-        default="transformer",
-        help="Model to train: 'transformer' (default), 'mlp', or 'both'.",
+        choices=["graphnet", "transformer", "mlp", "both", "all"],
+        default="graphnet",
+        help="Model to train: 'graphnet' (default), 'transformer', 'mlp', 'both' (mlp+transformer), or 'all'.",
     )
     parser.add_argument(
         "--patches",
@@ -442,6 +467,15 @@ def pipeline_cmd(argv: Optional[List[str]] = None) -> None:
     from src.pipeline.analysis import run_analysis
     from src.pipeline.scraper import scrape_world_data
     from src.pipeline.training import run_training
+
+    if args.model == "graphnet":
+        run_training(
+            None,
+            rebuild=args.rebuild,
+            model_choice="graphnet",
+            load_from_checkpoint=args.load_from_checkpoint,
+        )
+        return
 
     df_world = _load_external_dataset_if_requested(args)
     if df_world is None:

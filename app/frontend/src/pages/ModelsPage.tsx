@@ -144,8 +144,10 @@ export function ModelsPage() {
           const sorted = [...res.runs].sort(
             (a, b) => (b.best_val_top10 ?? -1) - (a.best_val_top10 ?? -1)
           )
+          const bestGn = sorted.find((r) => r.family === 'graphnet')
           const bestTf = sorted.find((r) => r.family === 'transformer')
           const bestMlp = sorted.find((r) => r.family === 'mlp')
+          if (bestGn) defaults.push(bestGn.run_name)
           if (bestTf) defaults.push(bestTf.run_name)
           if (bestMlp) defaults.push(bestMlp.run_name)
           if (defaults.length === 0) defaults.push(sorted[0].run_name)
@@ -187,7 +189,10 @@ export function ModelsPage() {
       ...sortedRuns.filter((r) => !activeRunSet.has(r.run_name)),
     ]
     for (const run of prioritized) {
-      if (run.family === 'transformer' && !used.has('var(--blue)')) {
+      if (run.family === 'graphnet' && !used.has('var(--good)')) {
+        map.set(run.run_name, 'var(--good)')
+        used.add('var(--good)')
+      } else if (run.family === 'transformer' && !used.has('var(--blue)')) {
         map.set(run.run_name, 'var(--blue)')
         used.add('var(--blue)')
       } else if (run.family === 'mlp' && !used.has('var(--gold-solid)')) {
@@ -1068,11 +1073,13 @@ export function ModelsPage() {
                           <td>
                             <span
                               className={`pill ${
-                                run.family === 'transformer'
-                                  ? 'blue'
-                                  : run.family === 'mlp'
-                                    ? 'gold'
-                                    : ''
+                                run.family === 'graphnet'
+                                  ? 'good'
+                                  : run.family === 'transformer'
+                                    ? 'blue'
+                                    : run.family === 'mlp'
+                                      ? 'gold'
+                                      : ''
                               }`}
                             >
                               {run.family}
