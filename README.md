@@ -60,7 +60,27 @@ dev
 
 FastAPI runs on `http://127.0.0.1:8000` and Vite runs on `http://localhost:5173`. Press `Ctrl+C` to stop both.
 
-## DraftV3 pipeline (from raw JSONs)
+## Unified trainer (`src/training/`)
+
+All four models (`v3`, `graphnet`, `transformer`, `mlp`) and any new architecture share one trainer, one clean dataset (`data/v3/matches_v3.pt`), exact masked cross-entropy, clean-ban supervision, and deterministic apples-to-apples evaluation:
+
+```bash
+# List registered models and defaults
+.venv/bin/python -m src.training --list-models
+
+# Train any registered model (saves unwrapped state_dict compatible with FastAPI)
+.venv/bin/python -m src.training --model v3 --epochs 12 --export-backend
+.venv/bin/python -m src.training --model graphnet --epochs 12 --train-wr --export-backend
+.venv/bin/python -m src.training --model transformer --epochs 14 --train-wr --export-backend
+.venv/bin/python -m src.training --model mlp --epochs 14 --train-wr --export-backend
+
+# Benchmark all available backend models on the same stratified val split
+.venv/bin/python -m src.training --benchmark
+```
+
+To add a new model, implement an `nn.Module` returning either `dict(pick_logits, ban_logits, role_logits, wr_logit)` or `(champ_logits, role_logits, wr_logit)`, register it with `@register_model("my_model")` in `src/training/registry.py`, and run `--model my_model`.
+
+## DraftV3 data pipeline (from raw JSONs)
 
 ```bash
 # 1. Extract 152k+ clean role-slotted matches with stratified split
@@ -72,8 +92,8 @@ FastAPI runs on `http://127.0.0.1:8000` and Vite runs on `http://localhost:5173`
 # 3. Train the calibrated antisymmetric Winrate ensemble (exact LOO + OneHot-Role)
 .venv/bin/python -m src.v3.winrate_ensemble
 
-# 4. Train DraftV3Net on MPS/CUDA/CPU and export to app/backend/models/v3_model.pth
-.venv/bin/python -m src.v3.train --epochs 12 --batch-size 1024 --export-backend
+# 4. Train DraftV3Net via UnifiedTrainer and export to app/backend/models/v3_model.pth
+.venv/bin/python -m src.training --model v3 --epochs 12 --export-backend
 ```
 
 ## CLI commands

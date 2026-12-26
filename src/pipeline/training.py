@@ -34,13 +34,29 @@ def _export_best_backend_model(ckpt_dir: str, model_choice: str) -> None:
 def run_training(
     matches_states,
     rebuild: bool = True,
-    model_choice: str = "transformer",
+    model_choice: str = "v3",
     load_from_checkpoint: bool = False,
+    use_unified: bool = True,
 ):
     """Prepare models and run training pipelines.
 
-    `model_choice` can be 'graphnet', 'transformer', or 'mlp'. Default is 'transformer'.
+    When `use_unified=True` (default) and `data/v3/{matches_v3,priors_v3}.pt` exist,
+    routes every model (`v3`, `graphnet`, `transformer`, `mlp`, or any registered model)
+    through the single `UnifiedTrainer`. Set `use_unified=False` for legacy pipelines.
     """
+    v3_ready = os.path.exists("data/v3/matches_v3.pt") and os.path.exists(
+        "data/v3/priors_v3.pt"
+    )
+    if use_unified and v3_ready:
+        from src.training.registry import list_models
+        from src.training.trainer import UnifiedTrainer
+
+        if model_choice in list_models():
+            logger.info("Routing '%s' through UnifiedTrainer", model_choice)
+            trainer = UnifiedTrainer(model_choice, export_backend=True)
+            trainer.train()
+            return
+
     if model_choice == "graphnet":
         from src.ML_training.train_graph_net import train_graph_net
 
