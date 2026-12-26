@@ -120,7 +120,7 @@ export const TRANSLATIONS = {
     authLogout: 'Déconnexion',
     accountMemberSince: 'Membre depuis',
     accountSyncedBadge: 'Synchronisé BDD',
-    accountImportBanner: 'Importer {count} draft(s) local(aux)',
+    accountImportBanner: 'Importer {count} draft(s) locale(s)',
     accountImportSub: 'Transfère tes drafts locales vers ton compte sans doublon.',
     accountImportBtn: 'Importer',
     accountImportSuccess: 'Drafts importées ({imported} ajoutée(s), {skipped} ignorée(s))',
@@ -135,6 +135,11 @@ export const TRANSLATIONS = {
     authErrorGeneric: 'Une erreur est survenue. Réessaie.',
     authErrorInvalidCredentials: 'Identifiants invalides.',
     authErrorRateLimit: 'Trop de tentatives. Réessaie dans quelques minutes.',
+    authErrorEmailInvalid: 'Entre une adresse e-mail valide.',
+    authErrorInviteRequired: "Le code d'invitation est requis.",
+    authErrorPasswordRequired: 'Saisis ton mot de passe.',
+    authErrorLogoutFailed:
+      'Déconnexion serveur impossible. La session distante peut rester active.',
     accountSyncError: 'Échec de synchronisation avec le compte.',
 
     // Header
@@ -475,6 +480,11 @@ export const TRANSLATIONS = {
     authErrorGeneric: 'Something went wrong. Please try again.',
     authErrorInvalidCredentials: 'Invalid credentials.',
     authErrorRateLimit: 'Too many attempts. Please try again in a few minutes.',
+    authErrorEmailInvalid: 'Enter a valid email address.',
+    authErrorInviteRequired: 'Invite code is required.',
+    authErrorPasswordRequired: 'Enter your password.',
+    authErrorLogoutFailed:
+      'Could not reach server to sign out. Your remote session may remain active.',
     accountSyncError: 'Account sync failed.',
 
     // Header

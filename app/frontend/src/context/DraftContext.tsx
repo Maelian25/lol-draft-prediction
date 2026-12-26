@@ -59,6 +59,7 @@ const STORAGE_KEY = 'lol_draft_history_v1'
 const LANG_KEY = 'lol_draft_lang_v1'
 const THEME_KEY = 'lol_draft_theme_v2'
 const MODEL_KEY = 'lol_draft_model_v1'
+const IMPORT_BATCH_SIZE = 50
 export const AI_SPEED_OPTIONS = [900, 1600, 2600] as const
 export const TURN_DURATION_SEC = 30
 
@@ -218,6 +219,10 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const t = TRANSLATIONS[lang]
   const langRef = useRef<Lang>(lang)
   langRef.current = lang
+  const userIdRef = useRef<string | null>(user?.id ?? null)
+  userIdRef.current = user?.id ?? null
+  const prefSeqRef = useRef({ lang: 0, theme: 0, model: 0 })
+  const importingRef = useRef(false)
 
   const [theme, setThemeState] = useState<Theme>(readLocalTheme)
   const [activeSurface, setActiveSurface] = useState<'live' | 'arena'>('live')
@@ -279,43 +284,79 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const setLang = useCallback(
     (next: Lang) => {
       if (next === lang) return
+      const prevLang = lang
       setLangState(next)
-      if (user) {
+      const capturedUserId = user?.id ?? null
+      if (capturedUserId) {
+        const seq = ++prefSeqRef.current.lang
         updatePreferences({ lang: next })
-          .then(setAuthPreferences)
-          .catch(() => flashToast(TRANSLATIONS[next].accountSyncError))
+          .then((updated) => {
+            if (userIdRef.current !== capturedUserId) return
+            setAuthPreferences(updated)
+          })
+          .catch(() => {
+            if (userIdRef.current !== capturedUserId) return
+            if (prefSeqRef.current.lang === seq) {
+              setLangState(prevLang)
+            }
+            flashToast(TRANSLATIONS[prevLang].accountSyncError)
+          })
       } else {
         writeStorage(LANG_KEY, next)
       }
     },
-    [lang, user, setAuthPreferences, flashToast]
+    [lang, user?.id, setAuthPreferences, flashToast]
   )
 
   const toggleTheme = useCallback(() => {
-    const next: Theme = theme === 'light' ? 'dark' : 'light'
+    const prevTheme = theme
+    const next: Theme = prevTheme === 'light' ? 'dark' : 'light'
     setThemeState(next)
-    if (user) {
+    const capturedUserId = user?.id ?? null
+    if (capturedUserId) {
+      const seq = ++prefSeqRef.current.theme
       updatePreferences({ theme: next })
-        .then(setAuthPreferences)
-        .catch(() => flashToast(TRANSLATIONS[langRef.current].accountSyncError))
+        .then((updated) => {
+          if (userIdRef.current !== capturedUserId) return
+          setAuthPreferences(updated)
+        })
+        .catch(() => {
+          if (userIdRef.current !== capturedUserId) return
+          if (prefSeqRef.current.theme === seq) {
+            setThemeState(prevTheme)
+          }
+          flashToast(TRANSLATIONS[langRef.current].accountSyncError)
+        })
     } else {
       writeStorage(THEME_KEY, next)
     }
-  }, [theme, user, setAuthPreferences, flashToast])
+  }, [theme, user?.id, setAuthPreferences, flashToast])
 
   const setSelectedModelId = useCallback(
     (next: number) => {
       if (next === selectedModelId) return
+      const prevModelId = selectedModelId
       setSelectedModelIdState(next)
-      if (user) {
+      const capturedUserId = user?.id ?? null
+      if (capturedUserId) {
+        const seq = ++prefSeqRef.current.model
         updatePreferences({ selected_model_id: next })
-          .then(setAuthPreferences)
-          .catch(() => flashToast(TRANSLATIONS[langRef.current].accountSyncError))
+          .then((updated) => {
+            if (userIdRef.current !== capturedUserId) return
+            setAuthPreferences(updated)
+          })
+          .catch(() => {
+            if (userIdRef.current !== capturedUserId) return
+            if (prefSeqRef.current.model === seq) {
+              setSelectedModelIdState(prevModelId)
+            }
+            flashToast(TRANSLATIONS[langRef.current].accountSyncError)
+          })
       } else {
         writeStorage(MODEL_KEY, String(next))
       }
     },
-    [selectedModelId, user, setAuthPreferences, flashToast]
+    [selectedModelId, user?.id, setAuthPreferences, flashToast]
   )
 
   const cycleAiSpeed = useCallback(() => {
@@ -351,17 +392,20 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   }, [user?.id, authPreferences])
 
   useEffect(() => {
-    if (!user?.id) {
+    const capturedUserId = user?.id ?? null
+    if (!capturedUserId) {
       setServerDrafts([])
       return
     }
     let cancelled = false
     listDrafts({ limit: 200 })
       .then((res) => {
-        if (!cancelled) setServerDrafts(res.items)
+        if (cancelled || userIdRef.current !== capturedUserId) return
+        setServerDrafts(res.items)
       })
       .catch(() => {
-        if (!cancelled) flashToast(TRANSLATIONS[langRef.current].accountSyncError)
+        if (cancelled || userIdRef.current !== capturedUserId) return
+        flashToast(TRANSLATIONS[langRef.current].accountSyncError)
       })
     return () => {
       cancelled = true
@@ -575,17 +619,20 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         mode,
         sourceOverride,
       })
-      if (user) {
+      const capturedUserId = user?.id ?? null
+      if (capturedUserId) {
         createDraft(dehydrateDraft(entry))
           .then((created) => {
+            if (userIdRef.current !== capturedUserId) return
             setServerDrafts((prev) => [
               created,
               ...prev.filter((item) => item.id !== created.id),
             ])
-            flashToast(t.savedToast)
+            flashToast(TRANSLATIONS[langRef.current].savedToast)
           })
           .catch(() => {
-            flashToast(t.accountSyncError)
+            if (userIdRef.current !== capturedUserId) return
+            flashToast(TRANSLATIONS[langRef.current].accountSyncError)
           })
       } else {
         setLocalDrafts((prev) => {
@@ -593,19 +640,10 @@ export function DraftProvider({ children }: { children: ReactNode }) {
           writeStorage(STORAGE_KEY, JSON.stringify(next))
           return next
         })
-        flashToast(t.savedToast)
+        flashToast(TRANSLATIONS[langRef.current].savedToast)
       }
     },
-    [
-      models,
-      selectedModelId,
-      activeSurface,
-      mode,
-      user,
-      flashToast,
-      t.savedToast,
-      t.accountSyncError,
-    ]
+    [models, selectedModelId, activeSurface, mode, user?.id, flashToast]
   )
 
   const saveDraftSnapshot = useCallback(
@@ -823,13 +861,16 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 
   const deleteSavedDraft = useCallback(
     (id: string) => {
-      if (user) {
+      const capturedUserId = user?.id ?? null
+      if (capturedUserId) {
         deleteDraft(id)
           .then(() => {
+            if (userIdRef.current !== capturedUserId) return
             setServerDrafts((prev) => prev.filter((item) => item.id !== id))
           })
           .catch(() => {
-            flashToast(t.accountSyncError)
+            if (userIdRef.current !== capturedUserId) return
+            flashToast(TRANSLATIONS[langRef.current].accountSyncError)
           })
       } else {
         setLocalDrafts((prev) => {
@@ -839,52 +880,102 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         })
       }
     },
-    [user, flashToast, t.accountSyncError]
+    [user?.id, flashToast]
   )
 
   const clearSavedDrafts = useCallback(() => {
-    if (user) {
+    const capturedUserId = user?.id ?? null
+    if (capturedUserId) {
       clearDrafts()
         .then(() => {
+          if (userIdRef.current !== capturedUserId) return
           setServerDrafts([])
         })
         .catch(() => {
-          flashToast(t.accountSyncError)
+          if (userIdRef.current !== capturedUserId) return
+          flashToast(TRANSLATIONS[langRef.current].accountSyncError)
         })
     } else {
       setLocalDrafts([])
       writeStorage(STORAGE_KEY, JSON.stringify([]))
     }
-  }, [user, flashToast, t.accountSyncError])
+  }, [user?.id, flashToast])
 
   const importLocalDrafts = useCallback(async (): Promise<ImportDraftsResponse | null> => {
-    if (!user) return null
+    const capturedUserId = user?.id ?? null
+    if (!capturedUserId || importingRef.current) return null
     const rawLocal = readLocalDrafts()
     if (rawLocal.length === 0) {
       setLocalDrafts([])
       return null
     }
+
+    importingRef.current = true
+    let totalImported = 0
+    let totalSkipped = 0
+    let totalProcessed = 0
+    let offset = 0
+
     try {
-      const res = await importDrafts(rawLocal.map(dehydrateDraft))
+      while (offset < rawLocal.length) {
+        const batch = rawLocal.slice(offset, offset + IMPORT_BATCH_SIZE)
+        const res = await importDrafts(batch.map(dehydrateDraft))
+        totalImported += res.imported
+        totalSkipped += res.skipped
+        totalProcessed += res.total
+        offset += batch.length
+        if (userIdRef.current !== capturedUserId) {
+          const remaining = rawLocal.slice(offset)
+          if (remaining.length === 0) removeStorage(STORAGE_KEY)
+          else writeStorage(STORAGE_KEY, JSON.stringify(remaining))
+          setLocalDrafts(remaining)
+          return null
+        }
+      }
+
       removeStorage(STORAGE_KEY)
       setLocalDrafts([])
       try {
         const refreshed = await listDrafts({ limit: 200 })
-        setServerDrafts(refreshed.items)
+        if (userIdRef.current === capturedUserId) {
+          setServerDrafts(refreshed.items)
+        }
       } catch {
         // Import succeeded; server list will catch up on next refresh
       }
-      flashToast(
-        t.accountImportSuccess
-          .replace('{imported}', String(res.imported))
-          .replace('{skipped}', String(res.skipped))
-      )
-      return res
+
+      if (userIdRef.current === capturedUserId) {
+        flashToast(
+          TRANSLATIONS[langRef.current].accountImportSuccess
+            .replace('{imported}', String(totalImported))
+            .replace('{skipped}', String(totalSkipped))
+        )
+      }
+      return { imported: totalImported, skipped: totalSkipped, total: totalProcessed }
     } catch {
-      flashToast(t.accountImportError)
+      if (offset > 0) {
+        const remaining = rawLocal.slice(offset)
+        writeStorage(STORAGE_KEY, JSON.stringify(remaining))
+        setLocalDrafts(remaining)
+        if (userIdRef.current === capturedUserId) {
+          try {
+            const refreshed = await listDrafts({ limit: 200 })
+            if (userIdRef.current === capturedUserId) {
+              setServerDrafts(refreshed.items)
+            }
+          } catch {
+            // Keep remaining local drafts for safe retry
+          }
+        }
+      }
+      if (userIdRef.current === capturedUserId) {
+        flashToast(TRANSLATIONS[langRef.current].accountImportError)
+      }
       return null
+    } finally {
+      importingRef.current = false
     }
-  }, [user, flashToast, t.accountImportSuccess, t.accountImportError])
+  }, [user?.id, flashToast])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

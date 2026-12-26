@@ -318,7 +318,7 @@ export function AccountPage() {
     const trimmedInvite = inviteCode.trim()
 
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setAuthError(t.authEmail)
+      setAuthError(t.authErrorEmailInvalid)
       return
     }
     if (!USERNAME_RE.test(trimmedUser)) {
@@ -330,7 +330,7 @@ export function AccountPage() {
       return
     }
     if (registrationMode === 'invite' && !trimmedInvite) {
-      setAuthError(t.authInviteCode)
+      setAuthError(t.authErrorInviteRequired)
       return
     }
 
@@ -364,8 +364,10 @@ export function AccountPage() {
     setDeleteError(null)
     try {
       await logout()
-    } catch {
-      // AuthContext clears local session state in finally
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setAuthError(t.authErrorLogoutFailed)
+      }
     } finally {
       setLoggingOut(false)
     }
@@ -393,7 +395,7 @@ export function AccountPage() {
     setNewPassword('')
 
     if (!curSnapshot) {
-      setPwError(t.authErrorInvalidCredentials)
+      setPwError(t.authErrorPasswordRequired)
       return
     }
     if (nextSnapshot.length < 10) {
@@ -421,7 +423,7 @@ export function AccountPage() {
     setDeletePassword('')
 
     if (!pwSnapshot) {
-      setDeleteError(t.authErrorInvalidCredentials)
+      setDeleteError(t.authErrorPasswordRequired)
       return
     }
 
