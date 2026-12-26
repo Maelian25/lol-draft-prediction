@@ -162,7 +162,10 @@ def register(
     ):
         raise HTTPException(status_code=429, detail="Too many requests")
 
-    if settings.invite_code and not hmac.compare_digest(body.invite_code or "", settings.invite_code):
+    if settings.invite_code and not hmac.compare_digest(
+        (body.invite_code or "").encode("utf-8"),
+        settings.invite_code.encode("utf-8"),
+    ):
         raise HTTPException(status_code=403, detail="Invalid invite code")
 
     email = str(body.email).strip().lower()

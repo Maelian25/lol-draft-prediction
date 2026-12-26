@@ -296,6 +296,19 @@ def test_invite_code_enforcement(auth_env, monkeypatch: pytest.MonkeyPatch):
     assert resp_wrong.status_code == 403
     assert resp_wrong.json()["detail"] == "Invalid invite code"
 
+    # Non-ASCII invite_code -> 403 (must not raise TypeError / 500 in hmac.compare_digest)
+    resp_non_ascii = client.post(
+        "/auth/register",
+        json={
+            "email": "invite_unicode@example.com",
+            "username": "InviteUserUnicode",
+            "password": "StrongPassword!123",
+            "invite_code": "é",
+        },
+    )
+    assert resp_non_ascii.status_code == 403
+    assert resp_non_ascii.json()["detail"] == "Invalid invite code"
+
     # Exact match -> 201
     resp_ok = client.post(
         "/auth/register",
