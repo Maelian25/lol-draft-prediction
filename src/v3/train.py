@@ -18,15 +18,12 @@ import torch
 import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
 
+from src.ML_training.common import mask_used_champs, select_device
 from src.v3.model import DraftV3Net
 
 
 def _pick_device() -> torch.device:
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    return torch.device("cpu")
+    return select_device("auto")
 
 
 def _mask_used_champs(
@@ -36,12 +33,8 @@ def _mask_used_champs(
     bans: torch.Tensor,
     num_champions: int,
 ) -> torch.Tensor:
-    """Set logits of already picked/banned champions to -1e9."""
-    used = torch.cat([bp, rp, bans], dim=1)  # [B, 20]
-    safe = used.clamp(min=0, max=num_champions)
-    mask = torch.zeros((logits.size(0), num_champions + 1), dtype=torch.bool, device=logits.device)
-    mask.scatter_(1, safe, True)
-    return logits.masked_fill(mask[:, :num_champions], -1e4)
+    """Set logits of already picked/banned champions to -1e4."""
+    return mask_used_champs(logits, torch.cat([bp, rp, bans], dim=1), num_champions)
 
 
 def _sample_pick_batch(

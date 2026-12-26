@@ -13,6 +13,7 @@ from tqdm import tqdm
 
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_transformer import DraftTransformer
+from src.ML_training.common import masked_label_smoothed_ce
 from src.ML_training.dataset import DraftDataset
 from src.ML_training.utils import MultiTaskLossWrapper, calculate_metrics
 from src.utils.logger_config import get_logger
@@ -646,16 +647,7 @@ class TrainerClass:
 
     def _masked_champ_loss(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Compute label-smoothed cross-entropy strictly over unmasked (available) champions."""
-        valid = logits > -1e8
-        n_valid = valid.sum(dim=-1, keepdim=True).clamp(min=1)
-        smoothing = 0.05
-        smooth_val = smoothing / n_valid
-        target_dist = torch.where(valid, smooth_val, torch.zeros_like(logits))
-        ones = torch.full((targets.size(0), 1), 1.0 - smoothing, dtype=logits.dtype, device=logits.device)
-        target_dist.scatter_(1, targets.unsqueeze(1), target_dist.gather(1, targets.unsqueeze(1)) + ones)
-        log_probs = F.log_softmax(logits, dim=-1)
-        per_sample = -torch.where(valid, target_dist * log_probs, torch.zeros_like(log_probs)).sum(dim=-1)
-        return per_sample.mean()
+        return masked_label_smoothed_ce(logits, targets, logits > -1e8, smoothing=0.05)
 
     def _compute_losses(
         self,

@@ -19,20 +19,15 @@ import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
 from src.ML_models.draft_graph_net import DraftGraphNet
+from src.ML_training.common import masked_label_smoothed_ce, select_device
 from src.ML_training.graph_data import build_or_load_graph_dataset
 from src.utils.logger_config import get_logger
 
 logger = get_logger("TrainGraphNet", "draft_training.log")
 
 
-def _select_device(requested: str = "auto") -> torch.device:
-    if requested != "auto":
-        return torch.device(requested)
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
+_select_device = select_device
+_masked_label_smoothed_ce = masked_label_smoothed_ce
 
 
 def _augment_batch(
@@ -75,23 +70,7 @@ def _augment_batch(
     return bp_new, rp_new, bb_new, rb_new, br_new, rr_new, side_new, wr_new
 
 
-def _masked_label_smoothed_ce(
-    logits: torch.Tensor,
-    targets: torch.Tensor,
-    avail_mask: torch.Tensor,
-    sample_weights: torch.Tensor,
-    smoothing: float = 0.05,
-) -> torch.Tensor:
-    """Weighted cross-entropy with label smoothing strictly over available champions."""
-    log_probs = F.log_softmax(logits, dim=-1)
-    nll = -log_probs.gather(dim=-1, index=targets.unsqueeze(-1)).squeeze(-1)
-
-    valid = (avail_mask > 0.5).float()
-    n_valid = valid.sum(dim=-1).clamp(min=1.0)
-    smooth_loss = -(log_probs.masked_fill(valid < 0.5, 0.0) * valid).sum(dim=-1) / n_valid
-
-    per_sample = (1.0 - smoothing) * nll + smoothing * smooth_loss
-    return (per_sample * sample_weights).sum() / sample_weights.sum().clamp(min=1.0)
+# Shared _masked_label_smoothed_ce imported from src.ML_training.common above.
 
 
 def _iter_tensor_batches(

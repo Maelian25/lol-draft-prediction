@@ -531,9 +531,35 @@ def get_models_overview(
         )
         run_metrics = _extract_best_metrics(matched_run, ckpt_info["best_epoch"])
         if isinstance(ckpt_info.get("best_metrics"), dict):
+            bm = ckpt_info["best_metrics"]
             for k in run_metrics:
-                if run_metrics[k] is None and k in ckpt_info["best_metrics"]:
-                    run_metrics[k] = ckpt_info["best_metrics"][k]
+                if run_metrics[k] is None and k in bm:
+                    run_metrics[k] = bm[k]
+            # Map DraftV3Net checkpoint keys into the shared telemetry schema
+            v3_alias = {
+                "val_top1": "role_pick_top1",
+                "val_top5": "role_pick_top5",
+                "val_top10": "role_pick_top10",
+                "val_loss": "role_pick_ce",
+                "val_role_acc": "role_acc",
+                "val_wr_acc_late": "wr_late_acc",
+            }
+            for dst, src in v3_alias.items():
+                if run_metrics[dst] is None and src in bm:
+                    run_metrics[dst] = _round_opt(bm[src], 4)
+        if model_key == "v3":
+            wr_path = Path("./data/v3/wr_ensemble_metrics.json")
+            if wr_path.is_file():
+                try:
+                    import json
+
+                    with open(wr_path, "r", encoding="utf-8") as f:
+                        wr_m = json.load(f)
+                    late_acc = wr_m.get("late_8", {}).get("blend", {}).get("acc")
+                    if late_acc is not None:
+                        run_metrics["val_wr_acc_late"] = _round_opt(late_acc, 4)
+                except Exception:
+                    pass
 
         models_out.append(
             {
