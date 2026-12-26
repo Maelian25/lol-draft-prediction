@@ -4,17 +4,25 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import {
+  clearDrafts,
+  createDraft,
+  deleteDraft,
   getChampions,
   getChampionsMeta,
   getHealth,
   getModels,
+  importDrafts,
+  listDrafts,
   predictDraft,
+  updatePreferences,
 } from '../api/client'
 import { TRANSLATIONS, type Lang, type TranslationDict } from '../i18n/translations'
+import type { ImportDraftsResponse, NormalizedSavedDraft } from '../types/auth'
 import {
   DRAFT_SEQUENCE,
   type Champion,
@@ -41,6 +49,8 @@ import {
   pickBestRoleForChampion,
   swapOrAssignRole,
 } from '../utils/draftAnalytics'
+import { dehydrateDraft, hydrateDraft } from '../utils/draftCodec'
+import { useAuth } from './AuthContext'
 
 export { pickBestRoleForChampion }
 export type Theme = 'light' | 'dark'
@@ -66,6 +76,45 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // storage unavailable
   }
+}
+
+function removeStorage(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // storage unavailable
+  }
+}
+
+function readLocalLang(): Lang {
+  return readStorage(LANG_KEY, (r) => (r === 'en' ? 'en' : 'fr'), 'fr')
+}
+
+function readLocalTheme(): Theme {
+  return readStorage(THEME_KEY, (r) => (r === 'light' ? 'light' : 'dark'), 'dark')
+}
+
+function readLocalModelId(): number {
+  return readStorage(
+    MODEL_KEY,
+    (r) => {
+      const n = Number(r)
+      return Number.isFinite(n) && n >= 1 ? n : 4
+    },
+    4
+  )
+}
+
+function readLocalDrafts(): SavedDraft[] {
+  return readStorage(
+    STORAGE_KEY,
+    (r) => {
+      if (!r) return []
+      const parsed: unknown = JSON.parse(r)
+      return Array.isArray(parsed) ? (parsed as SavedDraft[]) : []
+    },
+    []
+  )
 }
 
 interface DraftContextValue {
@@ -141,6 +190,9 @@ interface DraftContextValue {
   loadSavedDraft: (saved: SavedDraft) => void
   deleteSavedDraft: (id: string) => void
   clearSavedDrafts: () => void
+  localDraftCount: number
+  importLocalDrafts: () => Promise<ImportDraftsResponse | null>
+  isAccountSynced: boolean
 
   showSummary: boolean
   setShowSummary: (v: boolean) => void
@@ -156,13 +208,18 @@ interface DraftContextValue {
 const DraftContext = createContext<DraftContextValue | null>(null)
 
 export function DraftProvider({ children }: { children: ReactNode }) {
-  const [lang, setLang] = useState<Lang>(() =>
-    readStorage(LANG_KEY, (r) => (r === 'en' ? 'en' : 'fr'), 'fr')
-  )
+  const {
+    user,
+    preferences: authPreferences,
+    setPreferences: setAuthPreferences,
+  } = useAuth()
+
+  const [lang, setLangState] = useState<Lang>(readLocalLang)
   const t = TRANSLATIONS[lang]
-  const [theme, setTheme] = useState<Theme>(() =>
-    readStorage(THEME_KEY, (r) => (r === 'light' ? 'light' : 'dark'), 'dark')
-  )
+  const langRef = useRef<Lang>(lang)
+  langRef.current = lang
+
+  const [theme, setThemeState] = useState<Theme>(readLocalTheme)
   const [activeSurface, setActiveSurface] = useState<'live' | 'arena'>('live')
   const [arenaStarted, setArenaStarted] = useState(false)
 
@@ -171,16 +228,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [ddragonVersion, setDdragonVersion] = useState('')
   const [models, setModels] = useState<ModelInfo[]>([])
   const [device, setDevice] = useState('cpu')
-  const [selectedModelId, setSelectedModelId] = useState<number>(() =>
-    readStorage(
-      MODEL_KEY,
-      (r) => {
-        const n = Number(r)
-        return Number.isFinite(n) && n >= 1 ? n : 4
-      },
-      4
-    )
-  )
+  const [selectedModelId, setSelectedModelIdState] = useState<number>(readLocalModelId)
   const [compareMode, setCompareMode] = useState(false)
 
   const [mode, setModeState] = useState<DraftMode>('solo')
@@ -199,9 +247,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     { draft: DraftState; winrateHistory: WinratePoint[] }[]
   >([])
   const [winrateHistory, setWinrateHistory] = useState<WinratePoint[]>([])
-  const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>(() =>
-    readStorage(STORAGE_KEY, (r) => (r ? (JSON.parse(r) as SavedDraft[]) : []), [])
-  )
+  const [localDrafts, setLocalDrafts] = useState<SavedDraft[]>(readLocalDrafts)
+  const [serverDrafts, setServerDrafts] = useState<NormalizedSavedDraft[]>([])
 
   const [selectedChampion, setSelectedChampion] = useState<Champion | null>(null)
   const [hoveredChampion, setHoveredChampion] = useState<Champion | null>(null)
@@ -221,7 +268,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setToastMessage(msg)
     window.setTimeout(() => {
       setToastMessage((cur) => (cur === msg ? null : cur))
-    }, 2000)
+    }, 2600)
   }, [])
 
   const setMode = useCallback((next: DraftMode) => {
@@ -229,9 +276,47 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     if (next !== 'ai_vs_ai') setAiSimRunning(false)
   }, [])
 
+  const setLang = useCallback(
+    (next: Lang) => {
+      if (next === lang) return
+      setLangState(next)
+      if (user) {
+        updatePreferences({ lang: next })
+          .then(setAuthPreferences)
+          .catch(() => flashToast(TRANSLATIONS[next].accountSyncError))
+      } else {
+        writeStorage(LANG_KEY, next)
+      }
+    },
+    [lang, user, setAuthPreferences, flashToast]
+  )
+
   const toggleTheme = useCallback(() => {
-    setTheme((th) => (th === 'light' ? 'dark' : 'light'))
-  }, [])
+    const next: Theme = theme === 'light' ? 'dark' : 'light'
+    setThemeState(next)
+    if (user) {
+      updatePreferences({ theme: next })
+        .then(setAuthPreferences)
+        .catch(() => flashToast(TRANSLATIONS[langRef.current].accountSyncError))
+    } else {
+      writeStorage(THEME_KEY, next)
+    }
+  }, [theme, user, setAuthPreferences, flashToast])
+
+  const setSelectedModelId = useCallback(
+    (next: number) => {
+      if (next === selectedModelId) return
+      setSelectedModelIdState(next)
+      if (user) {
+        updatePreferences({ selected_model_id: next })
+          .then(setAuthPreferences)
+          .catch(() => flashToast(TRANSLATIONS[langRef.current].accountSyncError))
+      } else {
+        writeStorage(MODEL_KEY, String(next))
+      }
+    },
+    [selectedModelId, user, setAuthPreferences, flashToast]
+  )
 
   const cycleAiSpeed = useCallback(() => {
     setAiDelayMs((cur) => {
@@ -240,16 +325,48 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  useEffect(() => writeStorage(LANG_KEY, lang), [lang])
-  useEffect(() => writeStorage(MODEL_KEY, String(selectedModelId)), [selectedModelId])
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    writeStorage(THEME_KEY, theme)
   }, [theme])
-  useEffect(
-    () => writeStorage(STORAGE_KEY, JSON.stringify(savedDrafts.slice(0, 50))),
-    [savedDrafts]
-  )
+
+  const prevUserIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    const currentUserId = user?.id ?? null
+    const prevUserId = prevUserIdRef.current
+    if (currentUserId === prevUserId) return
+    prevUserIdRef.current = currentUserId
+
+    if (currentUserId) {
+      if (authPreferences) {
+        setLangState(authPreferences.lang)
+        setThemeState(authPreferences.theme)
+        setSelectedModelIdState(authPreferences.selected_model_id)
+      }
+    } else {
+      setLangState(readLocalLang())
+      setThemeState(readLocalTheme())
+      setSelectedModelIdState(readLocalModelId())
+      setLocalDrafts(readLocalDrafts())
+    }
+  }, [user?.id, authPreferences])
+
+  useEffect(() => {
+    if (!user?.id) {
+      setServerDrafts([])
+      return
+    }
+    let cancelled = false
+    listDrafts({ limit: 200 })
+      .then((res) => {
+        if (!cancelled) setServerDrafts(res.items)
+      })
+      .catch(() => {
+        if (!cancelled) flashToast(TRANSLATIONS[langRef.current].accountSyncError)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id, flashToast])
 
   useEffect(() => {
     let cancelled = false
@@ -258,10 +375,11 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         if (cancelled) return
         setModels(modelsRes)
         setDevice(healthRes.device)
-        if (modelsRes.length > 0 && !modelsRes.some((m) => m.id === selectedModelId)) {
+        setSelectedModelIdState((cur) => {
+          if (modelsRes.length === 0 || modelsRes.some((m) => m.id === cur)) return cur
           const v3 = modelsRes.find((m) => m.id === 4 || m.key === 'v3')
-          setSelectedModelId((v3 ?? modelsRes[0]).id)
-        }
+          return (v3 ?? modelsRes[0]).id
+        })
       })
       .catch((err) => {
         if (!cancelled) {
@@ -431,6 +549,15 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     fearlessLockedIds,
   ])
 
+  const hydratedServerDrafts = useMemo(
+    () => serverDrafts.map((dto) => hydrateDraft(dto, championsById)),
+    [serverDrafts, championsById]
+  )
+
+  const savedDrafts = user ? hydratedServerDrafts : localDrafts
+  const localDraftCount = localDrafts.length
+  const isAccountSynced = Boolean(user)
+
   const persistSnapshot = useCallback(
     (
       targetDraft: DraftState,
@@ -448,10 +575,37 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         mode,
         sourceOverride,
       })
-      setSavedDrafts((prev) => [entry, ...prev])
-      flashToast(t.savedToast)
+      if (user) {
+        createDraft(dehydrateDraft(entry))
+          .then((created) => {
+            setServerDrafts((prev) => [
+              created,
+              ...prev.filter((item) => item.id !== created.id),
+            ])
+            flashToast(t.savedToast)
+          })
+          .catch(() => {
+            flashToast(t.accountSyncError)
+          })
+      } else {
+        setLocalDrafts((prev) => {
+          const next = [entry, ...prev].slice(0, 50)
+          writeStorage(STORAGE_KEY, JSON.stringify(next))
+          return next
+        })
+        flashToast(t.savedToast)
+      }
     },
-    [models, selectedModelId, activeSurface, mode, flashToast, t.savedToast]
+    [
+      models,
+      selectedModelId,
+      activeSurface,
+      mode,
+      user,
+      flashToast,
+      t.savedToast,
+      t.accountSyncError,
+    ]
   )
 
   const saveDraftSnapshot = useCallback(
@@ -667,11 +821,70 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setShowSummary(false)
   }, [])
 
-  const deleteSavedDraft = useCallback((id: string) => {
-    setSavedDrafts((prev) => prev.filter((item) => item.id !== id))
-  }, [])
+  const deleteSavedDraft = useCallback(
+    (id: string) => {
+      if (user) {
+        deleteDraft(id)
+          .then(() => {
+            setServerDrafts((prev) => prev.filter((item) => item.id !== id))
+          })
+          .catch(() => {
+            flashToast(t.accountSyncError)
+          })
+      } else {
+        setLocalDrafts((prev) => {
+          const next = prev.filter((item) => item.id !== id)
+          writeStorage(STORAGE_KEY, JSON.stringify(next))
+          return next
+        })
+      }
+    },
+    [user, flashToast, t.accountSyncError]
+  )
 
-  const clearSavedDrafts = useCallback(() => setSavedDrafts([]), [])
+  const clearSavedDrafts = useCallback(() => {
+    if (user) {
+      clearDrafts()
+        .then(() => {
+          setServerDrafts([])
+        })
+        .catch(() => {
+          flashToast(t.accountSyncError)
+        })
+    } else {
+      setLocalDrafts([])
+      writeStorage(STORAGE_KEY, JSON.stringify([]))
+    }
+  }, [user, flashToast, t.accountSyncError])
+
+  const importLocalDrafts = useCallback(async (): Promise<ImportDraftsResponse | null> => {
+    if (!user) return null
+    const rawLocal = readLocalDrafts()
+    if (rawLocal.length === 0) {
+      setLocalDrafts([])
+      return null
+    }
+    try {
+      const res = await importDrafts(rawLocal.map(dehydrateDraft))
+      removeStorage(STORAGE_KEY)
+      setLocalDrafts([])
+      try {
+        const refreshed = await listDrafts({ limit: 200 })
+        setServerDrafts(refreshed.items)
+      } catch {
+        // Import succeeded; server list will catch up on next refresh
+      }
+      flashToast(
+        t.accountImportSuccess
+          .replace('{imported}', String(res.imported))
+          .replace('{skipped}', String(res.skipped))
+      )
+      return res
+    } catch {
+      flashToast(t.accountImportError)
+      return null
+    }
+  }, [user, flashToast, t.accountImportSuccess, t.accountImportError])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -781,6 +994,9 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     loadSavedDraft,
     deleteSavedDraft,
     clearSavedDrafts,
+    localDraftCount,
+    importLocalDrafts,
+    isAccountSynced,
     showSummary,
     setShowSummary,
     cmdOpen,

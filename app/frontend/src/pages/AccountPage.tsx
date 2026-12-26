@@ -1,19 +1,30 @@
 import { motion } from 'motion/react'
 import {
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   Download,
   ExternalLink,
   Eye,
   HardDrive,
+  KeyRound,
+  Lock,
+  LogOut,
+  Mail,
   Moon,
   Search,
+  Shield,
   Sun,
   Trash2,
+  Upload,
   User,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type FormEvent, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ApiError } from '../api/client'
 import { RoleIcon } from '../components/RoleIcon'
+import { useAuth } from '../context/AuthContext'
 import { useDraft } from '../context/DraftContext'
 import type { Lang, TranslationDict } from '../i18n/translations'
 import { ROLE_LABELS, type PickSlot, type SavedDraft } from '../types/draft'
@@ -22,6 +33,9 @@ import { downloadJson, shortModelLabel } from '../utils/draftAnalytics'
 type SourceFilter = 'all' | 'live' | 'arena_ai' | 'arena_sim' | 'arena_friend'
 type DraftSource = Exclude<SourceFilter, 'all'>
 type HistorySort = 'newest' | 'oldest' | 'blue_wr' | 'red_wr'
+type AuthTab = 'login' | 'register'
+
+const USERNAME_RE = /^[A-Za-z0-9_-]{3,32}$/
 
 const SOURCE_TONE: Record<DraftSource, string> = {
   live: '',
@@ -41,6 +55,15 @@ function getAllChampNames(d: SavedDraft): string[] {
   for (const b of d.draft.blueBans) if (b) names.push(b.name)
   for (const b of d.draft.redBans) if (b) names.push(b.name)
   return names
+}
+
+function formatAuthError(err: unknown, t: TranslationDict): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return t.authErrorInvalidCredentials
+    if (err.status === 429) return t.authErrorRateLimit
+    if (err.detail) return err.detail
+  }
+  return t.authErrorGeneric
 }
 
 function TeamPickStrip({
@@ -185,6 +208,16 @@ function SavedDraftCard({
 export function AccountPage() {
   const navigate = useNavigate()
   const {
+    user,
+    registrationMode,
+    authLoading,
+    login,
+    register,
+    logout,
+    changePassword,
+    deleteAccount,
+  } = useAuth()
+  const {
     t,
     lang,
     setLang,
@@ -197,6 +230,9 @@ export function AccountPage() {
     loadSavedDraft,
     deleteSavedDraft,
     clearSavedDrafts,
+    localDraftCount,
+    importLocalDrafts,
+    isAccountSynced,
     setShowSummary,
   } = useDraft()
 
@@ -204,6 +240,214 @@ export function AccountPage() {
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState<HistorySort>('newest')
   const [confirmClear, setConfirmClear] = useState(false)
+
+  // Logged-out auth form state
+  const [authTab, setAuthTab] = useState<AuthTab>('login')
+  const [identifier, setIdentifier] = useState('')
+  const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
+
+  // Logged-in account actions state
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [securityOpen, setSecurityOpen] = useState(false)
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [pwSubmitting, setPwSubmitting] = useState(false)
+  const [pwError, setPwError] = useState<string | null>(null)
+  const [pwSuccess, setPwSuccess] = useState(false)
+
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  const switchAuthTab = (next: AuthTab) => {
+    setAuthTab(next)
+    setPassword('')
+    setInviteCode('')
+    setAuthError(null)
+  }
+
+  const toggleSecurity = () => {
+    setSecurityOpen((open) => {
+      if (open) {
+        setCurrentPassword('')
+        setNewPassword('')
+        setDeletePassword('')
+        setPwError(null)
+        setPwSuccess(false)
+        setDeleteError(null)
+      }
+      return !open
+    })
+  }
+
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (authSubmitting) return
+    setAuthError(null)
+
+    const pwSnapshot = password
+    setPassword('')
+
+    if (authTab === 'login') {
+      const ident = identifier.trim()
+      if (!ident || !pwSnapshot) {
+        setAuthError(t.authErrorInvalidCredentials)
+        return
+      }
+      setAuthSubmitting(true)
+      try {
+        await login(ident, pwSnapshot)
+        setIdentifier('')
+      } catch (err) {
+        setAuthError(formatAuthError(err, t))
+      } finally {
+        setAuthSubmitting(false)
+      }
+      return
+    }
+
+    const trimmedEmail = email.trim()
+    const trimmedUser = username.trim()
+    const trimmedInvite = inviteCode.trim()
+
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setAuthError(t.authEmail)
+      return
+    }
+    if (!USERNAME_RE.test(trimmedUser)) {
+      setAuthError(t.authUsernameHint)
+      return
+    }
+    if (pwSnapshot.length < 10) {
+      setAuthError(t.authPasswordHint)
+      return
+    }
+    if (registrationMode === 'invite' && !trimmedInvite) {
+      setAuthError(t.authInviteCode)
+      return
+    }
+
+    setAuthSubmitting(true)
+    try {
+      await register(
+        trimmedEmail,
+        trimmedUser,
+        pwSnapshot,
+        registrationMode === 'invite' ? trimmedInvite : undefined
+      )
+      setEmail('')
+      setUsername('')
+      setInviteCode('')
+    } catch (err) {
+      setAuthError(formatAuthError(err, t))
+    } finally {
+      setAuthSubmitting(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    if (loggingOut) return
+    setLoggingOut(true)
+    setSecurityOpen(false)
+    setCurrentPassword('')
+    setNewPassword('')
+    setDeletePassword('')
+    setPwError(null)
+    setPwSuccess(false)
+    setDeleteError(null)
+    try {
+      await logout()
+    } catch {
+      // AuthContext clears local session state in finally
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
+  const handleImport = async () => {
+    if (importing) return
+    setImporting(true)
+    try {
+      await importLocalDrafts()
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault()
+    if (pwSubmitting) return
+    setPwError(null)
+    setPwSuccess(false)
+
+    const curSnapshot = currentPassword
+    const nextSnapshot = newPassword
+    setCurrentPassword('')
+    setNewPassword('')
+
+    if (!curSnapshot) {
+      setPwError(t.authErrorInvalidCredentials)
+      return
+    }
+    if (nextSnapshot.length < 10) {
+      setPwError(t.authPasswordHint)
+      return
+    }
+
+    setPwSubmitting(true)
+    try {
+      await changePassword(curSnapshot, nextSnapshot)
+      setPwSuccess(true)
+    } catch (err) {
+      setPwError(formatAuthError(err, t))
+    } finally {
+      setPwSubmitting(false)
+    }
+  }
+
+  const handleDeleteAccount = async (e: FormEvent) => {
+    e.preventDefault()
+    if (deleteSubmitting) return
+    setDeleteError(null)
+
+    const pwSnapshot = deletePassword
+    setDeletePassword('')
+
+    if (!pwSnapshot) {
+      setDeleteError(t.authErrorInvalidCredentials)
+      return
+    }
+
+    setDeleteSubmitting(true)
+    try {
+      await deleteAccount(pwSnapshot)
+      setSecurityOpen(false)
+      setCurrentPassword('')
+      setNewPassword('')
+    } catch (err) {
+      setDeleteError(formatAuthError(err, t))
+    } finally {
+      setDeleteSubmitting(false)
+    }
+  }
+
+  const memberSince = useMemo(() => {
+    if (!user?.created_at) return ''
+    const d = new Date(user.created_at)
+    if (Number.isNaN(d.getTime())) return user.created_at
+    return d.toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-US', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
+  }, [user?.created_at, lang])
 
   const kpis = useMemo(() => {
     const total = savedDrafts.length
@@ -279,29 +523,355 @@ export function AccountPage() {
         </div>
       </header>
 
-      <section className="ac-profile-card">
-        <div className="ac-profile-left">
-          <div className="ac-avatar" aria-hidden="true">
-            <User size={26} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="ac-profile-title-row">
-              <h2 className="ac-profile-name">
-                {lang === 'fr' ? 'Analyste DraftPilot' : 'DraftPilot Analyst'}
-              </h2>
-              <span className="pill gold">{t.accountLocalBadge}</span>
+      {authLoading ? (
+        <section className="ac-profile-card" aria-busy="true">
+          <div className="ac-profile-left">
+            <div className="ac-avatar" aria-hidden="true">
+              <User size={26} />
             </div>
-            <p className="ac-profile-note">{t.accountAuthSoon}</p>
+            <div>
+              <span className="pg-section-sub">{t.loading}</span>
+            </div>
           </div>
-        </div>
+        </section>
+      ) : user ? (
+        <>
+          <section className="ac-profile-card">
+            <div className="ac-profile-left">
+              <div className="ac-avatar ac-avatar-initial" aria-hidden="true">
+                {user.username.slice(0, 1).toUpperCase()}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div className="ac-profile-title-row">
+                  <h2 className="ac-profile-name">{user.username}</h2>
+                  {isAccountSynced && (
+                    <span className="pill good">
+                      <Cloud size={12} />
+                      <span>{t.accountSyncedBadge}</span>
+                    </span>
+                  )}
+                </div>
+                <p className="ac-profile-note">
+                  <span>{user.email}</span>
+                  {memberSince && (
+                    <>
+                      <span className="pg-meta-sep"> · </span>
+                      <span>
+                        {t.accountMemberSince} {memberSince}
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
 
-        <div className="ac-sync-chip">
-          <HardDrive size={14} className="good-txt" />
-          <span>
-            {lang === 'fr' ? 'Stockage local navigateur' : 'Browser local storage'}
-          </span>
-        </div>
-      </section>
+            <div className="ac-profile-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={securityOpen}
+                onClick={toggleSecurity}
+              >
+                <Shield size={14} />
+                <span>{t.accountSecurityTitle}</span>
+                {securityOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={loggingOut}
+                onClick={handleLogout}
+              >
+                <LogOut size={14} />
+                <span>{t.authLogout}</span>
+              </button>
+            </div>
+          </section>
+
+          {localDraftCount > 0 && (
+            <section className="ac-import-banner" role="region" aria-label={t.accountImportBtn}>
+              <div className="ac-import-copy">
+                <Upload size={16} className="gold-txt" />
+                <div>
+                  <strong className="ac-import-title">
+                    {t.accountImportBanner.replace('{count}', String(localDraftCount))}
+                  </strong>
+                  <p className="pg-section-sub">{t.accountImportSub}</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={importing}
+                onClick={handleImport}
+              >
+                <Upload size={13} />
+                <span>{importing ? t.loading : t.accountImportBtn}</span>
+              </button>
+            </section>
+          )}
+
+          {securityOpen && (
+            <section className="panel ac-security-panel">
+              <div className="ac-security-grid">
+                <form className="ac-form-block" onSubmit={handleChangePassword} noValidate>
+                  <h3 className="ac-sub-heading">{t.accountChangePasswordBtn}</h3>
+
+                  <label className="ac-field">
+                    <span className="ac-field-label">{t.authCurrentPassword}</span>
+                    <div className="input-wrap">
+                      <Lock size={14} />
+                      <input
+                        type="password"
+                        autoComplete="current-password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  <label className="ac-field">
+                    <span className="ac-field-label">{t.authNewPassword}</span>
+                    <div className="input-wrap">
+                      <KeyRound size={14} />
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder={t.authPasswordHint}
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  {pwError && (
+                    <p className="ac-form-msg error" role="alert">
+                      {pwError}
+                    </p>
+                  )}
+                  {pwSuccess && (
+                    <p className="ac-form-msg success" role="status">
+                      {t.accountChangePasswordSuccess}
+                    </p>
+                  )}
+
+                  <div className="ac-form-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      disabled={pwSubmitting}
+                    >
+                      {pwSubmitting ? t.loading : t.accountChangePasswordBtn}
+                    </button>
+                  </div>
+                </form>
+
+                <form
+                  className="ac-form-block ac-danger-block"
+                  onSubmit={handleDeleteAccount}
+                  noValidate
+                >
+                  <h3 className="ac-sub-heading red-txt">{t.accountDeleteTitle}</h3>
+                  <p className="pg-section-sub">{t.accountDeleteWarning}</p>
+
+                  <label className="ac-field">
+                    <span className="ac-field-label">{t.authPassword}</span>
+                    <div className="input-wrap">
+                      <Lock size={14} />
+                      <input
+                        type="password"
+                        autoComplete="current-password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  {deleteError && (
+                    <p className="ac-form-msg error" role="alert">
+                      {deleteError}
+                    </p>
+                  )}
+
+                  <div className="ac-form-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-red"
+                      disabled={deleteSubmitting || deletePassword.length === 0}
+                    >
+                      <Trash2 size={13} />
+                      <span>{deleteSubmitting ? t.loading : t.accountDeleteConfirmBtn}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        <section className="ac-auth-card">
+          <div className="ac-auth-intro">
+            <div className="ac-profile-left">
+              <div className="ac-avatar" aria-hidden="true">
+                <User size={26} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div className="ac-profile-title-row">
+                  <h2 className="ac-profile-name">
+                    {lang === 'fr' ? 'Analyste DraftPilot' : 'DraftPilot Analyst'}
+                  </h2>
+                  <span className="pill gold">{t.accountLocalBadge}</span>
+                </div>
+                <p className="ac-profile-note">{t.authGuestHint}</p>
+              </div>
+            </div>
+
+            <div className="ac-sync-chip">
+              <HardDrive size={14} className="good-txt" />
+              <span>
+                {lang === 'fr' ? 'Stockage local navigateur' : 'Browser local storage'}
+              </span>
+            </div>
+          </div>
+
+          <div className="ac-auth-form-col">
+            <div className="seg-group ac-pref-segs" role="tablist">
+              {(
+                [
+                  { id: 'login' as const, label: t.authLoginTab },
+                  { id: 'register' as const, label: t.authRegisterTab },
+                ] as const
+              ).map((tab) => {
+                const isAct = authTab === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isAct}
+                    className={`seg-btn ${isAct ? 'active' : ''}`}
+                    onClick={() => switchAuthTab(tab.id)}
+                  >
+                    {isAct && (
+                      <motion.span
+                        layoutId="ac-auth-tab-pill"
+                        className="seg-pill-bg"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      />
+                    )}
+                    <span>{tab.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <form className="ac-form-block" onSubmit={handleAuthSubmit} noValidate>
+              {authTab === 'login' ? (
+                <label className="ac-field">
+                  <span className="ac-field-label">{t.authIdentifier}</span>
+                  <div className="input-wrap">
+                    <User size={14} />
+                    <input
+                      type="text"
+                      autoComplete="username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      required
+                    />
+                  </div>
+                </label>
+              ) : (
+                <>
+                  <label className="ac-field">
+                    <span className="ac-field-label">{t.authEmail}</span>
+                    <div className="input-wrap">
+                      <Mail size={14} />
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  <label className="ac-field">
+                    <span className="ac-field-label">{t.authUsername}</span>
+                    <div className="input-wrap">
+                      <User size={14} />
+                      <input
+                        type="text"
+                        autoComplete="username"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder={t.authUsernameHint}
+                        required
+                      />
+                    </div>
+                  </label>
+                </>
+              )}
+
+              <label className="ac-field">
+                <span className="ac-field-label">{t.authPassword}</span>
+                <div className="input-wrap">
+                  <Lock size={14} />
+                  <input
+                    type="password"
+                    autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={authTab === 'register' ? t.authPasswordHint : undefined}
+                    required
+                  />
+                </div>
+              </label>
+
+              {authTab === 'register' && registrationMode === 'invite' && (
+                <label className="ac-field">
+                  <span className="ac-field-label">{t.authInviteCode}</span>
+                  <div className="input-wrap">
+                    <KeyRound size={14} />
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      required
+                    />
+                  </div>
+                </label>
+              )}
+
+              {authError && (
+                <p className="ac-form-msg error" role="alert">
+                  {authError}
+                </p>
+              )}
+
+              <div className="ac-form-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={authSubmitting}
+                >
+                  {authSubmitting
+                    ? t.loading
+                    : authTab === 'login'
+                      ? t.authLoginSubmit
+                      : t.authRegisterSubmit}
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+      )}
 
       <section className="ac-kpi-grid" aria-label="Account summary">
         <div className="ac-kpi-card">
