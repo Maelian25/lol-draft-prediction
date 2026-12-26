@@ -75,19 +75,12 @@ pnpm-debug.log*
 
 # ============ MODELS & CHECKPOINTS ============
 app/backend/models/
-data/MLP_checkpoints/
-data/TRANSFORMER_checkpoints/
-data/GRAPHNET_checkpoints/
-data/V3_checkpoints/
-data/v3/
+*.pth
 
-# ============ DATASETS & CACHES ============
+# ============ DATASETS, MATRICES & CACHES ============
+data/
 Datasets/
 datasets/
-data/processed/
-data/plots/
-data/representation/*.pt
-data/representation/ddragon_champions_cache.json
 !example_match.json
 
 # ============ LOGS, RUNS & TOOLS ============
