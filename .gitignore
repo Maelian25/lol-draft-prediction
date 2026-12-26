@@ -82,6 +82,12 @@ data/
 Datasets/
 datasets/
 !example_match.json
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
 
 # ============ LOGS, RUNS & TOOLS ============
 logs/
