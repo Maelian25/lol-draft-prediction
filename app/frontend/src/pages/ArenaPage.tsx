@@ -17,13 +17,7 @@ import { useState } from 'react'
 import { DraftBoard } from '../components/draft/DraftBoard'
 import { useDraft } from '../context/DraftContext'
 import type { DraftMode, SeriesFormat } from '../types/draft'
-
-function shortModelLabel(label: string): string {
-  const lower = label.toLowerCase()
-  if (lower.includes('transformer')) return 'Transformer'
-  if (lower.includes('mlp')) return 'MLP'
-  return label
-}
+import { shortModelLabel } from '../utils/draftAnalytics'
 
 const SERIES_OPTIONS: { value: SeriesFormat; label: string }[] = [
   { value: 'bo1', label: 'Bo1' },

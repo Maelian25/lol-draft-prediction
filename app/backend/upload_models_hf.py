@@ -1,11 +1,4 @@
-"""Upload all registered model checkpoints and v3 artifacts to Hugging Face Hub.
-
-Driven directly by `app.backend.config.MODEL_SPECS` and `EXTRA_HF_ARTIFACTS`.
-
-Usage:
-    upload-hf
-    python -m app.backend.upload_models_hf --repo-id <user>/<repo>
-"""
+"""Upload all registered API model checkpoints and extra artifacts to Hugging Face Hub."""
 
 from __future__ import annotations
 
@@ -13,16 +6,8 @@ import argparse
 import os
 from pathlib import Path
 
-from app.backend.config import EXTRA_HF_ARTIFACTS, MODEL_SPECS, MODELS_DIR, load_backend_env
-from app.backend.service import find_best_checkpoint
-
-
-def _resolve_model_file(filename: str, models_dir: str, ckpt_dir: str, prefix: str) -> Path | None:
-    direct = Path(models_dir) / filename
-    if direct.exists():
-        return direct
-    best = find_best_checkpoint(ckpt_dir, prefix)
-    return Path(best) if best and Path(best).exists() else None
+from app.backend.service import EXTRA_HF_ARTIFACTS, MODELS_DIR, find_best_checkpoint, load_backend_env
+from src.training.registry import list_api_specs
 
 
 def main() -> None:
@@ -43,12 +28,17 @@ def main() -> None:
     api.create_repo(repo_id=args.repo_id, repo_type="model", private=args.private, exist_ok=True)
 
     uploads: list[tuple[Path, str]] = []
-    for spec in MODEL_SPECS:
-        path = _resolve_model_file(spec.filename, args.models_dir, spec.ckpt_dir, spec.ckpt_prefix)
+    for spec in list_api_specs():
+        filename = spec.export_name or f"{spec.name}_model.pth"
+        direct = Path(args.models_dir) / filename
+        path: Path | None = direct if direct.exists() else None
+        if path is None and spec.ckpt_dir and spec.ckpt_prefix:
+            best = find_best_checkpoint(spec.ckpt_dir, spec.ckpt_prefix)
+            path = Path(best) if best and Path(best).exists() else None
         if path:
-            uploads.append((path, spec.filename))
+            uploads.append((path, filename))
         else:
-            print(f"[skip] No checkpoint found for {spec.key}")
+            print(f"[skip] No checkpoint found for {spec.name}")
 
     for local_path, target_name in EXTRA_HF_ARTIFACTS:
         if local_path.exists():

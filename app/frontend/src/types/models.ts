@@ -18,7 +18,7 @@ export interface TrainingPoint {
 
 export interface ModelRunOverview {
   run_name: string
-  family: 'transformer' | 'mlp' | 'graphnet' | 'other'
+  family: 'v3' | 'graphnet' | 'transformer' | 'mlp' | 'oracle' | 'other'
   epochs: number
   best_epoch: number | null
   best_val_top10: number | null

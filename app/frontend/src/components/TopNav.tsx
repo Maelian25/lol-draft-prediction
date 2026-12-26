@@ -11,6 +11,7 @@ import {
 import { motion } from 'motion/react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useDraft } from '../context/DraftContext'
+import { shortModelLabel } from '../utils/draftAnalytics'
 
 export function TopNav() {
   const {
@@ -92,13 +93,7 @@ export function TopNav() {
               <span
                 className={`status-dot ${activeModel.weights_loaded ? '' : 'warn'}`}
               />
-              <span>
-                {activeModel.key === 'graphnet'
-                  ? 'GraphNet'
-                  : activeModel.key === 'transformer'
-                    ? 'Transformer'
-                    : 'MLP'}
-              </span>
+              <span>{shortModelLabel(activeModel.label)}</span>
             </NavLink>
           )}
 

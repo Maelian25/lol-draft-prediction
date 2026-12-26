@@ -259,3 +259,43 @@ export function analyzeTeamProfile(
     alerts,
   }
 }
+
+/* ---- Shared UI Formatters (single source of truth across pages & boards) ---- */
+
+export function shortModelLabel(label: string): string {
+  const lower = label.toLowerCase()
+  if (lower.includes('v3')) return 'V3'
+  if (lower.includes('graph')) return 'GraphNet'
+  if (lower.includes('transformer')) return 'Transformer'
+  if (lower.includes('mlp')) return 'MLP'
+  return label
+}
+
+export function formatParams(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2)}M`
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`
+  return String(count)
+}
+
+export function formatPct(val: number | null | undefined, digits = 2): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—'
+  return `${(val * 100).toFixed(digits)}%`
+}
+
+export function formatLoss(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—'
+  return val.toFixed(4)
+}
+
+export function formatDuration(minutes: number | null): string {
+  if (minutes === null || !Number.isFinite(minutes)) return '—'
+  const wholeMin = Math.floor(minutes)
+  const sec = Math.round((minutes - wholeMin) * 60)
+  return `${wholeMin}:${String(sec).padStart(2, '0')}`
+}
+
+export function formatKVValue(v: string | number | boolean | undefined): string {
+  if (v === undefined) return '—'
+  if (typeof v === 'boolean') return v ? 'true' : 'false'
+  return String(v)
+}

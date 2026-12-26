@@ -27,7 +27,7 @@ import {
   type RoleIndex,
   type Side,
 } from '../../types/draft'
-import { analyzeTeamProfile, getChampionCombatInfo } from '../../utils/draftAnalytics'
+import { analyzeTeamProfile, getChampionCombatInfo, shortModelLabel } from '../../utils/draftAnalytics'
 import { RoleIcon } from '../RoleIcon'
 import { AnalysisDrawer } from './AnalysisDrawer'
 
@@ -58,15 +58,6 @@ function getDamageTag(champ: Champion): { label: 'AD' | 'AP' | 'MIX'; cls: strin
   if (info.attack >= info.magic + 2) return { label: 'AD', cls: 'ad' }
   if (info.magic >= info.attack + 2) return { label: 'AP', cls: 'ap' }
   return { label: 'MIX', cls: 'mix' }
-}
-
-function shortModelLabel(label: string): string {
-  const lower = label.toLowerCase()
-  if (lower.includes('v3')) return 'V3'
-  if (lower.includes('graph')) return 'GraphNet'
-  if (lower.includes('transformer')) return 'Transformer'
-  if (lower.includes('mlp')) return 'MLP'
-  return label
 }
 
 interface DraftBoardProps {

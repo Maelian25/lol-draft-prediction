@@ -24,6 +24,13 @@ import type {
   ModelsOverviewResponse,
   TrainingPoint,
 } from '../types/models'
+import {
+  formatDuration,
+  formatKVValue,
+  formatLoss,
+  formatParams,
+  formatPct,
+} from '../utils/draftAnalytics'
 
 type CurveMetricKey =
   | 'val_top10'
@@ -40,6 +47,20 @@ interface MetricOption {
   higherIsBetter: boolean
 }
 
+const FAMILY_COLORS: Record<string, string> = {
+  v3: '#a78bfa',
+  graphnet: 'var(--good)',
+  transformer: 'var(--blue)',
+  mlp: 'var(--gold-solid)',
+}
+
+const FAMILY_PILLS: Record<string, string> = {
+  v3: 'gold',
+  graphnet: 'good',
+  transformer: 'blue',
+  mlp: 'gold',
+}
+
 const RUN_COLORS = [
   'var(--blue)',
   'var(--gold-solid)',
@@ -48,35 +69,6 @@ const RUN_COLORS = [
   '#a78bfa',
   '#38bdf8',
 ]
-
-function formatParams(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2)}M`
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`
-  return String(count)
-}
-
-function formatPct(val: number | null | undefined, digits = 2): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) return '—'
-  return `${(val * 100).toFixed(digits)}%`
-}
-
-function formatLoss(val: number | null | undefined): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) return '—'
-  return val.toFixed(4)
-}
-
-function formatDuration(minutes: number | null): string {
-  if (minutes === null || !Number.isFinite(minutes)) return '—'
-  const wholeMin = Math.floor(minutes)
-  const sec = Math.round((minutes - wholeMin) * 60)
-  return `${wholeMin}:${String(sec).padStart(2, '0')}`
-}
-
-function formatKVValue(v: string | number | boolean | undefined): string {
-  if (v === undefined) return '—'
-  if (typeof v === 'boolean') return v ? 'true' : 'false'
-  return String(v)
-}
 
 function shortRunName(name: string): string {
   return name.replace(/^draft_/, '').replace(/_/g, ' ')
@@ -144,12 +136,10 @@ export function ModelsPage() {
           const sorted = [...res.runs].sort(
             (a, b) => (b.best_val_top10 ?? -1) - (a.best_val_top10 ?? -1)
           )
-          const bestGn = sorted.find((r) => r.family === 'graphnet')
-          const bestTf = sorted.find((r) => r.family === 'transformer')
-          const bestMlp = sorted.find((r) => r.family === 'mlp')
-          if (bestGn) defaults.push(bestGn.run_name)
-          if (bestTf) defaults.push(bestTf.run_name)
-          if (bestMlp) defaults.push(bestMlp.run_name)
+          for (const fam of ['v3', 'graphnet', 'transformer', 'mlp']) {
+            const best = sorted.find((r) => r.family === fam)
+            if (best && !defaults.includes(best.run_name)) defaults.push(best.run_name)
+          }
           if (defaults.length === 0) defaults.push(sorted[0].run_name)
         }
         setVisibleRuns(defaults)
@@ -189,15 +179,10 @@ export function ModelsPage() {
       ...sortedRuns.filter((r) => !activeRunSet.has(r.run_name)),
     ]
     for (const run of prioritized) {
-      if (run.family === 'graphnet' && !used.has('var(--good)')) {
-        map.set(run.run_name, 'var(--good)')
-        used.add('var(--good)')
-      } else if (run.family === 'transformer' && !used.has('var(--blue)')) {
-        map.set(run.run_name, 'var(--blue)')
-        used.add('var(--blue)')
-      } else if (run.family === 'mlp' && !used.has('var(--gold-solid)')) {
-        map.set(run.run_name, 'var(--gold-solid)')
-        used.add('var(--gold-solid)')
+      const preferred = FAMILY_COLORS[run.family]
+      if (preferred && !used.has(preferred)) {
+        map.set(run.run_name, preferred)
+        used.add(preferred)
       }
     }
     const fallbackColors = RUN_COLORS.filter((c) => !used.has(c))
@@ -1071,17 +1056,7 @@ export function ModelsPage() {
                             </span>
                           </td>
                           <td>
-                            <span
-                              className={`pill ${
-                                run.family === 'graphnet'
-                                  ? 'good'
-                                  : run.family === 'transformer'
-                                    ? 'blue'
-                                    : run.family === 'mlp'
-                                      ? 'gold'
-                                      : ''
-                              }`}
-                            >
+                            <span className={`pill ${FAMILY_PILLS[run.family] ?? ''}`}>
                               {run.family}
                             </span>
                           </td>

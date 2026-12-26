@@ -1,4 +1,4 @@
-from app.backend.src import predictor
+from app.backend.service import DraftEngine, preprocess_input
 from src.utils.champions_helper import get_num_champions
 
 
@@ -46,19 +46,14 @@ def test_model_shapes_mlp_and_transformer():
     data = DummyData()
     device = "cpu"
 
-    tensors, _ = predictor.preprocess_input(data, device=device)
+    tensors, _ = preprocess_input(data, device=device)
 
-    # Instantiate MLP and Transformer with same args as predictor
-    models = predictor.load_models(device=device)
-    mlp = models[1]
-    tr = models[2]
+    engine = DraftEngine(device=device)
+    engine.load()
 
-    # Run forward passes and assert shapes
-    for model in (mlp, tr):
-        try:
-            out = predictor.predict_with_model(model, tensors)
-        except Exception as e:
-            raise AssertionError(f"Model forward failed: {e}")
+    # Run forward passes through polymorphic registry hooks and assert shapes
+    for mid in (1, 2):
+        out = engine.specs[mid].api_predict(engine.models[mid], tensors)
 
         champ_logits, role_logits, wr_logits = out
 

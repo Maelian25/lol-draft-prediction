@@ -5,7 +5,8 @@ import numpy as np
 import torch
 from sklearn.model_selection import GroupShuffleSplit
 
-from app.backend.src import predictor
+from app.backend.service import load_state_dict, postprocess_output, preprocess_input
+from src.training.registry import get_model_spec
 from src.ML_models.draft_MLP import DraftMLPModel
 from src.ML_models.draft_transformer import DraftTransformer
 from src.ML_training.trainer import TrainerClass
@@ -227,9 +228,9 @@ def test_end_to_end_synthetic_training_and_reload(tmp_path):
             pth_files = [f for f in os.listdir(save_dir) if f.endswith(".pth")]
             assert len(pth_files) == 1
 
-            # Reload checkpoint into a fresh model and run inference via predictor
+            # Reload checkpoint into a fresh model and run inference via DraftEngine/registry
             fresh_model = model_cls(**kwargs)
-            loaded = predictor._load_state_dict(
+            loaded = load_state_dict(
                 fresh_model, str(save_dir / pth_files[0]), device="cpu"
             )
             assert loaded is True
@@ -246,9 +247,10 @@ def test_end_to_end_synthetic_training_and_reload(tmp_path):
                 next_phase = 1
                 next_side = 1
 
-            tensors, id2idx = predictor.preprocess_input(DummyState(), device="cpu")
-            c_logits, r_logits, w_logits = predictor.predict_with_model(fresh_model, tensors)
-            res = predictor.postprocess_output(
+            tensors, id2idx = preprocess_input(DummyState(), device="cpu")
+            spec_key = "mlp" if isinstance(fresh_model, DraftMLPModel) else "transformer"
+            c_logits, r_logits, w_logits = get_model_spec(spec_key).api_predict(fresh_model, tensors)
+            res = postprocess_output(
                 c_logits, r_logits, w_logits, id2idx, weights_loaded=True, next_side=1
             )
             assert len(res["top_champions"]) == 10

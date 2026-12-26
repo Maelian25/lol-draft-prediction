@@ -3,21 +3,54 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 from time import perf_counter
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 import torch
 
-from app.backend.config import get_cors_origins, get_inference_device
-from app.backend.schemas import DraftInput
-from app.backend.service import DraftEngine
+from app.backend.service import DraftEngine, get_inference_device, load_backend_env
 from app.backend.telemetry import get_models_overview
 from src.utils.champion_meta_stats import get_champions_meta_stats
 from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
 
 logger = get_logger("DraftAPI", "draft_api.log", consolidated_file=None)
+
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+
+class DraftInput(BaseModel):
+    """Input payload for POST /predict."""
+
+    model_id: int = Field(default=4, ge=1)
+    current_blue_picks: list[str] = Field(default_factory=list)
+    current_blue_bans: list[str] = Field(default_factory=list)
+    current_red_picks: list[str] = Field(default_factory=list)
+    current_red_bans: list[str] = Field(default_factory=list)
+    blue_roles_available: list[int] = Field(default_factory=lambda: [1, 1, 1, 1, 1], min_length=5, max_length=5)
+    red_roles_available: list[int] = Field(default_factory=lambda: [1, 1, 1, 1, 1], min_length=5, max_length=5)
+    blue_pick_roles: list[int | None] | None = None
+    red_pick_roles: list[int | None] | None = None
+    target_role: int | None = Field(default=None, ge=0, le=4)
+    otp_penalty: float = Field(default=0.18, ge=0.0, le=1.0)
+    wr_boost: float = Field(default=0.12, ge=0.0, le=1.0)
+    step: int = Field(default=0, ge=0, le=19)
+    next_phase: int = Field(default=0, ge=0, le=1)
+    next_side: int = Field(default=1, ge=0, le=1)
+
+
+def _cors_origins() -> list[str]:
+    load_backend_env()
+    extra = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+    return list(DEFAULT_CORS_ORIGINS) + extra
 
 
 @asynccontextmanager
@@ -26,28 +59,21 @@ async def lifespan(app: FastAPI):
     engine.load()
     app.state.engine = engine
     logger.info("Loaded %d model(s) on %s", len(engine.models), engine.device)
-
     try:
         champs = get_champions_list()
         logger.info("Cached %d champions from Data Dragon %s", len(champs), DDRAGONVERSION)
     except Exception as exc:
         logger.warning("Could not pre-warm champion cache: %s", exc)
-
     yield
-
     logger.info("Shutting down Draft API.")
     if torch.cuda.is_available():
         torch.cuda.synchronize()
 
 
-def _get_engine(request: Request) -> DraftEngine:
-    return request.app.state.engine
-
-
-fastapi_app = FastAPI(title="Draft predictor API", version="2.0.0", lifespan=lifespan)
+fastapi_app = FastAPI(title="Draft predictor API", version="2.1.0", lifespan=lifespan)
 fastapi_app.add_middleware(
     CORSMiddleware,
-    allow_origins=get_cors_origins(),
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -56,18 +82,18 @@ fastapi_app.add_middleware(
 
 @fastapi_app.get("/health")
 def health_check(request: Request):
-    engine = _get_engine(request)
+    engine: DraftEngine = request.app.state.engine
     return {"status": "ok", "device": engine.device, "models": engine.list_models()}
 
 
 @fastapi_app.get("/models")
 def model_list(request: Request):
-    return _get_engine(request).list_models()
+    return request.app.state.engine.list_models()
 
 
 @fastapi_app.get("/models/overview")
 def models_overview(request: Request):
-    engine = _get_engine(request)
+    engine: DraftEngine = request.app.state.engine
     return get_models_overview(engine.models, engine.metadata, engine.device)
 
 
@@ -92,7 +118,7 @@ def champions_meta(region: str = "ALL"):
 
 @fastapi_app.post("/predict")
 async def predict_draft(data: DraftInput, request: Request):
-    engine = _get_engine(request)
+    engine: DraftEngine = request.app.state.engine
     t0 = perf_counter()
     try:
         result = engine.predict(data)
@@ -104,7 +130,6 @@ async def predict_draft(data: DraftInput, request: Request):
 
     elapsed_ms = (perf_counter() - t0) * 1000.0
     meta = engine.metadata.get(data.model_id, {})
-    top1 = result["top_champions"][0] if result["top_champions"] else None
     logger.info(
         "POST /predict (%.1fms) | model=%s | step=%d side=%s phase=%s | top1=%s blue_wr=%.1f%%",
         elapsed_ms,
@@ -112,7 +137,7 @@ async def predict_draft(data: DraftInput, request: Request):
         data.step,
         "BLUE" if data.next_side == 1 else "RED",
         "PICK" if data.next_phase == 1 else "BAN",
-        top1,
+        result["top_champions"][0] if result["top_champions"] else None,
         result["blue_winrate"] * 100.0,
     )
     return result
