@@ -30,7 +30,8 @@ RUN uv pip install --system --no-cache \
       "sqlalchemy>=2.0.36" \
       "alembic>=1.14.0" \
       "argon2-cffi>=23.1.0" \
-      "psycopg[binary]>=3.2.0"
+      "psycopg[binary]>=3.2.0" \
+      "scikit-learn"
 
 # Copy application code
 COPY pyproject.toml ./
