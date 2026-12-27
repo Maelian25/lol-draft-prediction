@@ -25,7 +25,14 @@ from src.training.registry import (
     list_models,
     register_model,
 )
-from src.training.trainer import UnifiedTrainer, benchmark_models, evaluate_model
+
+
+def __getattr__(name: str):
+    if name in ("UnifiedTrainer", "benchmark_models", "evaluate_model"):
+        from src.training import trainer
+
+        return getattr(trainer, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "BaseDraftModel",
