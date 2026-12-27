@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DATASETS_ROOT = Path("./data/datasets")
+SNAPSHOT_PATH = Path("./app/backend/champions_meta_snapshot.json")
 
 ROLE_MAP: dict[str, int] = {
     "TOP": 0,
@@ -255,6 +256,20 @@ def get_champions_meta_stats(region: str = "ALL") -> dict[str, Any]:
     req_region = region.upper().strip() or "ALL"
 
     if sig != _CACHE_SIGNATURE or not _CACHE_DATA:
+        if not files and SNAPSHOT_PATH.is_file():
+            try:
+                snap = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+                if isinstance(snap, dict) and snap.get("champions"):
+                    _CACHE_DATA = {"ALL": snap}
+                    _CACHE_SIGNATURE = sig
+                    return _CACHE_DATA["ALL"] if req_region == "ALL" else {
+                        "region": req_region,
+                        "available_regions": snap.get("available_regions", []),
+                        "total_matches": 0,
+                        "champions": {},
+                    }
+            except (OSError, ValueError):
+                pass
         buckets: dict[str, dict[str, Any]] = {"ALL": _new_bucket()}
         seen_global: set[str] = set()
         seen_by_region: dict[str, set[str]] = defaultdict(set)
