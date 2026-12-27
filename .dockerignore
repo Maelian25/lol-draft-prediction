@@ -22,10 +22,13 @@ __pycache__/
 secrets/
 
 # Heavy data, checkpoints, logs & dev artifacts
-data/datasets/
-data/processed/
-data/MLP_checkpoints/
-data/TRANSFORMER_checkpoints/
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
 app/backend/models/*.pth
 logs/
 runs/

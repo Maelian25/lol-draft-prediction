@@ -3,28 +3,24 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-import os
 from time import perf_counter
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 import torch
 
-from app.backend.service import DraftEngine, get_inference_device, load_backend_env
+from app.backend import routes_auth, routes_user
+from app.backend.config import allowed_origins, get_settings, validate_production_settings
+from app.backend.db import check_schema_ready, get_engine
+from app.backend.service import DraftEngine, get_inference_device
 from app.backend.telemetry import get_models_overview
 from src.utils.champion_meta_stats import get_champions_meta_stats
 from src.utils.champions_helper import DDRAGONVERSION, get_champions_list
 from src.utils.logger_config import get_logger
 
 logger = get_logger("DraftAPI", "draft_api.log", consolidated_file=None)
-
-DEFAULT_CORS_ORIGINS = (
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-)
 
 
 class DraftInput(BaseModel):
@@ -47,14 +43,21 @@ class DraftInput(BaseModel):
     next_side: int = Field(default=1, ge=0, le=1)
 
 
-def _cors_origins() -> list[str]:
-    load_backend_env()
-    extra = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-    return list(DEFAULT_CORS_ORIGINS) + extra
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings = get_settings()
+    validate_production_settings(settings)
+    try:
+        if not check_schema_ready(get_engine()):
+            logger.warning(
+                "Database schema is not initialized; run `alembic upgrade head` before using auth or draft endpoints."
+            )
+    except SQLAlchemyError as exc:
+        logger.warning(
+            "Database unavailable during startup check (%s); auth endpoints may fail until DB recovers.",
+            type(exc).__name__,
+        )
+
     engine = DraftEngine(device=get_inference_device())
     engine.load()
     app.state.engine = engine
@@ -73,11 +76,13 @@ async def lifespan(app: FastAPI):
 fastapi_app = FastAPI(title="Draft predictor API", version="2.1.0", lifespan=lifespan)
 fastapi_app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins(),
+    allow_origins=allowed_origins(get_settings()),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+fastapi_app.include_router(routes_auth.router)
+fastapi_app.include_router(routes_user.router)
 
 
 @fastapi_app.get("/health")

@@ -15,6 +15,17 @@ services:
       MODEL_BASE_URL: "${MODEL_BASE_URL:-}"
       DDRAGON_VERSION: "${DDRAGON_VERSION:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-}"
+      ENV: "${ENV:-development}"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:///./data/app.db}"
+      AUTH_COOKIE_NAME: "${AUTH_COOKIE_NAME:-dp_session}"
+      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-false}"
+      AUTH_COOKIE_SAMESITE: "${AUTH_COOKIE_SAMESITE:-lax}"
+      AUTH_SESSION_DAYS: "${AUTH_SESSION_DAYS:-14}"
+      INVITE_CODE: "${INVITE_CODE:-}"
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+      UVICORN_PROXY_ARGS: "${UVICORN_PROXY_ARGS:-}"
+      MAX_DRAFTS_PER_USER: "${MAX_DRAFTS_PER_USER:-200}"
+      ALLOW_INSECURE_LOCAL_DEFAULTS: "${ALLOW_INSECURE_LOCAL_DEFAULTS:-0}"
     volumes:
       # Persist downloaded/local model weights across container restarts
       - ./app/backend/models:/app/app/backend/models

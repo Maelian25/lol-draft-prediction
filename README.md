@@ -29,10 +29,10 @@ src/
   analysis/                      # EDA, champion stats, synergy/counter matrices
   utils/                         # Riot rate limiter, Data Dragon helper, HF Parquet sync
 app/
-  backend/                       # 4-file FastAPI inference API, telemetry, and HF uploader
-  frontend/                      # React + TypeScript + Vite 5-page web interface
+  backend/                       # FastAPI inference API, auth & saved drafts (SQLAlchemy + Alembic), telemetry
+  frontend/                      # React + TypeScript + Vite web interface
 tests/                           # Unit tests (unified trainer, v3, oracle, graphnet, scraper, CLI, HF)
-data/                          # Local datasets, data/v3 caches, matrices, checkpoints
+data/                          # Local datasets, SQLite DB (data/app.db, git-ignored), v3 caches, matrices, checkpoints
 ```
 
 > Branch note: `master` is the main full-stack branch (web app + ML pipeline). `legacy/ml-only` preserves the historical pre-frontend snapshot (`5d24b34`).
@@ -52,15 +52,31 @@ source .venv/bin/activate
 cp .env.example .env
 ```
 
-Set `RIOT_API_KEY` for scraping. For remote deployment or syncing from another machine, set `HF_TOKEN`, `HF_DATASET_REPO`, and `HF_MODEL_REPO` (and `HF_MODEL_REPO` in `app/backend/.env`).
+Set `RIOT_API_KEY` for scraping. `DATABASE_URL` defaults to local SQLite (`sqlite:///./data/app.db`, ignored by Git). For remote deployment or syncing from another machine, set `HF_TOKEN`, `HF_DATASET_REPO`, and `HF_MODEL_REPO` (and `HF_MODEL_REPO` in `app/backend/.env`).
 
-### 3. Run the web app
+### 3. Initialize the local database
+
+```bash
+alembic upgrade head
+```
+
+Creates/migrates `data/app.db` (Git-ignored) for account authentication, user preferences, and saved drafts.
+
+### 4. Run the web app
 
 ```bash
 dev
 ```
 
-FastAPI runs on `http://127.0.0.1:8000` and Vite runs on `http://localhost:5173`. Press `Ctrl+C` to stop both.
+FastAPI runs on `http://127.0.0.1:8000` and Vite runs on `http://localhost:5173` (proxying `/api/*` same-origin to FastAPI). Press `Ctrl+C` to stop both.
+
+### Production & Free-Tier Hosting Summary
+
+For hosted deployments (e.g. Render/Railway/Fly.io + free-tier Neon/Supabase PostgreSQL):
+
+- Point `DATABASE_URL` at external PostgreSQL (`postgres://` and `postgresql://` normalize automatically to `postgresql+psycopg://`) and run `alembic upgrade head` on deploy. (Default SQLite inside Docker Compose is container-ephemeral unless `/app/data` is volume-mounted or external Postgres is used.)
+- Set `ENV=production`, `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=lax`, `TRUSTED_PROXY_HOPS=1`, `UVICORN_PROXY_ARGS="--proxy-headers --forwarded-allow-ips=*"`, and optional `INVITE_CODE` to gate registration.
+- Keep `/api/*` proxied same-origin (Nginx in Docker Compose or a Vercel rewrite) so `HttpOnly` `SameSite=lax` session cookies remain first-party. See [Docker & Server Deployment](documentation/DEPLOYMENT_DOCKER.md) for full configuration.
 
 ## Unified trainer (`src/training/`)
 

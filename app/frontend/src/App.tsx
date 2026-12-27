@@ -11,6 +11,7 @@ import {
 import { CommandPalette, type QuickAction } from './components/CommandPalette'
 import { DraftSummaryModal } from './components/DraftSummaryModal'
 import { TopNav } from './components/TopNav'
+import { AuthProvider } from './context/AuthContext'
 import { DraftProvider, useDraft } from './context/DraftContext'
 import { AccountPage } from './pages/AccountPage'
 import { ArenaPage } from './pages/ArenaPage'
@@ -263,9 +264,11 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
-        <DraftProvider>
-          <AppRoutesShell />
-        </DraftProvider>
+        <AuthProvider>
+          <DraftProvider>
+            <AppRoutesShell />
+          </DraftProvider>
+        </AuthProvider>
       </BrowserRouter>
     </MotionConfig>
   )
