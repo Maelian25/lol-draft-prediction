@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import {
   BarChart3,
   BookmarkPlus,
+  Check,
   ChevronDown,
   ChevronUp,
   LayoutList,
@@ -68,6 +69,7 @@ interface DraftTopBarProps {
   onUndo: () => void
   onAutoPick: () => void
   onSaveSnapshot: () => void
+  isSaved: boolean
   onOpenSummary: () => void
   onToggleDrawer: () => void
   onReset: () => void
@@ -95,6 +97,7 @@ export function DraftTopBar({
   onUndo,
   onAutoPick,
   onSaveSnapshot,
+  isSaved,
   onOpenSummary,
   onToggleDrawer,
   onReset,
@@ -230,11 +233,12 @@ export function DraftTopBar({
             type="button"
             className="btn btn-sm"
             onClick={onSaveSnapshot}
-            title={t.saveTitle}
-            aria-label={t.save}
+            disabled={isSaved}
+            title={isSaved ? t.savedToast : t.saveTitle}
+            aria-label={isSaved ? t.saved : t.save}
           >
-            <BookmarkPlus size={14} />
-            <span className="action-label">{t.save}</span>
+            {isSaved ? <Check size={14} /> : <BookmarkPlus size={14} />}
+            <span className="action-label">{isSaved ? t.saved : t.save}</span>
           </button>
 
           <button

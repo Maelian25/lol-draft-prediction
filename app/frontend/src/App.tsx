@@ -240,7 +240,7 @@ function AppRoutesShell() {
               position: 'fixed',
               bottom: 84,
               right: 20,
-              zIndex: 90,
+              zIndex: 120,
               padding: '10px 16px',
               borderRadius: '10px',
               background: 'var(--surface-3)',

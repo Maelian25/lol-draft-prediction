@@ -534,3 +534,17 @@ def get_models_overview(
     device: str,
 ) -> dict[str, Any]:
     return _default_collector.build_overview(models, metadata, device)
+
+
+def write_telemetry_snapshot(out_path: Path | None = None) -> Path:
+    """Write a compact production snapshot of training runs and dataset overview."""
+    target = out_path or TELEMETRY_SNAPSHOT_PATH
+    _cached_tensorboard_runs.cache_clear()
+    _cached_dataset_overview.cache_clear()
+    snap = {
+        "runs": _cached_tensorboard_runs(),
+        "dataset": _cached_dataset_overview(),
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(snap, separators=(",", ":")), encoding="utf-8")
+    return target

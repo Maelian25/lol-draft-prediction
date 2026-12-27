@@ -193,4 +193,12 @@ def scrape_world_data(
         )
     else:
         logger.info(f"World dataset ready: {len(df_world)} rows")
+    if not no_scrape:
+        try:
+            from src.utils.champion_meta_stats import write_champions_meta_snapshot
+
+            snap_path = write_champions_meta_snapshot()
+            logger.info(f"Updated champions meta snapshot: {snap_path}")
+        except Exception:
+            logger.warning("Failed to refresh champions meta snapshot", exc_info=True)
     return df_world

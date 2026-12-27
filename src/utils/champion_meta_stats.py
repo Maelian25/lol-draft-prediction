@@ -314,3 +314,12 @@ def get_champions_meta_stats(region: str = "ALL") -> dict[str, Any]:
         "total_matches": 0,
         "champions": {},
     }
+
+
+def write_champions_meta_snapshot(out_path: Path | None = None) -> Path:
+    """Write a compact production snapshot of ``ALL`` champion meta stats."""
+    target = out_path or SNAPSHOT_PATH
+    data = get_champions_meta_stats(region="ALL")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    return target

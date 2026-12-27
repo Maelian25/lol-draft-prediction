@@ -58,6 +58,7 @@ export function DraftBoard({ variant }: DraftBoardProps) {
     handleReset,
     handleRoleChange,
     saveDraftSnapshot,
+    isCurrentDraftSaved,
     setShowSummary,
   } = useDraft()
 
@@ -164,6 +165,7 @@ export function DraftBoard({ variant }: DraftBoardProps) {
         onUndo={handleUndo}
         onAutoPick={handleAutoPick}
         onSaveSnapshot={() => saveDraftSnapshot()}
+        isSaved={isCurrentDraftSaved}
         onOpenSummary={() => setShowSummary(true)}
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
         onReset={handleReset}

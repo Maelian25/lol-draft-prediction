@@ -512,6 +512,14 @@ class UnifiedTrainer:
             writer.close()
         with open(self.out_dir / f"{self.run_name}_history.json", "w", encoding="utf-8") as f:
             json.dump({"best_score": best_score, "best_metrics": best_metrics, "history": history}, f, indent=2)
+        if self.export_backend:
+            try:
+                from app.backend.telemetry import write_telemetry_snapshot
+
+                snap_path = write_telemetry_snapshot()
+                print(f"  -> Updated telemetry snapshot: {snap_path}")
+            except Exception as exc:
+                print(f"  -> Warning: failed to refresh telemetry snapshot: {exc}")
         return {"best_score": best_score, "best_metrics": best_metrics, "history": history}
 
 

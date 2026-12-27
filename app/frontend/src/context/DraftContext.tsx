@@ -187,6 +187,7 @@ interface DraftContextValue {
   handleRoleChange: (side: Side, slotIndex: number, newRole: RoleIndex) => void
 
   savedDrafts: SavedDraft[]
+  isCurrentDraftSaved: boolean
   saveDraftSnapshot: (source?: SavedDraft['source']) => void
   loadSavedDraft: (saved: SavedDraft) => void
   deleteSavedDraft: (id: string) => void
@@ -261,6 +262,9 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false)
   const [hashHydrated, setHashHydrated] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [lastSavedSignature, setLastSavedSignature] = useState<string | null>(null)
+  const lastSavedSignatureRef = useRef<string | null>(null)
+  lastSavedSignatureRef.current = lastSavedSignature
 
   const [prediction, setPrediction] = useState<PredictionResponse | null>(null)
   const [comparePrediction, setComparePrediction] =
@@ -602,13 +606,34 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const localDraftCount = localDrafts.length
   const isAccountSynced = Boolean(user)
 
+  const draftSignature = useMemo(() => {
+    const bBans = draft.blueBans.map((c) => c?.id ?? 0).join(',')
+    const rBans = draft.redBans.map((c) => c?.id ?? 0).join(',')
+    const bPicks = draft.bluePicks.map((p) => p.champion?.id ?? 0).join(',')
+    const rPicks = draft.redPicks.map((p) => p.champion?.id ?? 0).join(',')
+    return `${draft.step}|${bBans}|${rBans}|${bPicks}|${rPicks}`
+  }, [draft])
+
+  const isCurrentDraftSaved =
+    lastSavedSignature !== null && lastSavedSignature === draftSignature
+
   const persistSnapshot = useCallback(
     (
       targetDraft: DraftState,
       targetHistory: WinratePoint[],
       blueWr: number,
-      sourceOverride?: SavedDraft['source']
+      sourceOverride?: SavedDraft['source'],
+      toastOverride?: string
     ) => {
+      const bBans = targetDraft.blueBans.map((c) => c?.id ?? 0).join(',')
+      const rBans = targetDraft.redBans.map((c) => c?.id ?? 0).join(',')
+      const bPicks = targetDraft.bluePicks.map((p) => p.champion?.id ?? 0).join(',')
+      const rPicks = targetDraft.redPicks.map((p) => p.champion?.id ?? 0).join(',')
+      const sig = `${targetDraft.step}|${bBans}|${rBans}|${bPicks}|${rPicks}`
+      if (lastSavedSignatureRef.current === sig) return
+      lastSavedSignatureRef.current = sig
+      setLastSavedSignature(sig)
+
       const activeModel = models.find((m) => m.id === selectedModelId)
       const entry = buildSavedDraftEntry({
         draft: targetDraft,
@@ -619,6 +644,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
         mode,
         sourceOverride,
       })
+      const successMsg = toastOverride ?? TRANSLATIONS[langRef.current].savedToast
       const capturedUserId = user?.id ?? null
       if (capturedUserId) {
         createDraft(dehydrateDraft(entry))
@@ -628,10 +654,14 @@ export function DraftProvider({ children }: { children: ReactNode }) {
               created,
               ...prev.filter((item) => item.id !== created.id),
             ])
-            flashToast(TRANSLATIONS[langRef.current].savedToast)
+            flashToast(successMsg)
           })
           .catch(() => {
             if (userIdRef.current !== capturedUserId) return
+            if (lastSavedSignatureRef.current === sig) {
+              lastSavedSignatureRef.current = null
+              setLastSavedSignature(null)
+            }
             flashToast(TRANSLATIONS[langRef.current].accountSyncError)
           })
       } else {
@@ -640,7 +670,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
           writeStorage(STORAGE_KEY, JSON.stringify(next))
           return next
         })
-        flashToast(TRANSLATIONS[langRef.current].savedToast)
+        flashToast(successMsg)
       }
     },
     [models, selectedModelId, activeSurface, mode, user?.id, flashToast]
@@ -692,7 +722,13 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       setHoveredChampion(null)
 
       if (nextDraft.step >= DRAFT_SEQUENCE.length) {
-        persistSnapshot(nextDraft, nextWinrateHistory, currentBlueWr, source)
+        persistSnapshot(
+          nextDraft,
+          nextWinrateHistory,
+          currentBlueWr,
+          source,
+          TRANSLATIONS[langRef.current].draftCompleteSavedToast
+        )
         setShowSummary(true)
       }
     },
@@ -1106,6 +1142,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     handleRoleChange,
     savedDrafts,
     saveDraftSnapshot,
+    isCurrentDraftSaved,
     loadSavedDraft,
     deleteSavedDraft,
     clearSavedDrafts,

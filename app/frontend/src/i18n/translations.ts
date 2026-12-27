@@ -21,6 +21,8 @@ export const TRANSLATIONS = {
     quickSearchHint: 'Chercher (/)',
     timelineToggle: 'Chronologie',
     savedToast: 'Draft enregistrée',
+    draftCompleteSavedToast: 'Draft terminée et enregistrée',
+    saved: 'Enregistrée',
 
     // Arena
     arenaTitle: 'Arène & Entraînement',
@@ -368,6 +370,8 @@ export const TRANSLATIONS = {
     quickSearchHint: 'Search (/)',
     timelineToggle: 'Timeline',
     savedToast: 'Draft saved',
+    draftCompleteSavedToast: 'Draft complete and saved',
+    saved: 'Saved',
 
     // Arena
     arenaTitle: 'Arena & Practice',
