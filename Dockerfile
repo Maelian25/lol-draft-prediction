@@ -15,8 +15,9 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 # Install CPU-only PyTorch and lean runtime dependencies for FastAPI inference
 RUN uv pip install --system --no-cache \
-      --extra-index-url https://download.pytorch.org/whl/cpu \
-      "torch" \
+      --index-url https://download.pytorch.org/whl/cpu \
+      "torch" && \
+    uv pip install --system --no-cache \
       "fastapi>=0.122.0" \
       "uvicorn[standard]>=0.38.0" \
       "pydantic[email]>=2.12.0" \
