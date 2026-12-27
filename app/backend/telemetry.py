@@ -30,6 +30,7 @@ GAME_STATES_PATH = Path("./data/representation/game_states.parquet")
 CHAMPION_EMBEDDINGS_PATH = Path("./data/representation/champion_embeddings.parquet")
 V3_WR_METRICS_PATH = Path("./data/v3/wr_ensemble_metrics.json")
 V3_HISTORY_PATH = Path("./data/V3_checkpoints/draft_v3_clean_history.json")
+TELEMETRY_SNAPSHOT_PATH = Path("./app/backend/telemetry_snapshot.json")
 
 MIN_RUN_EPOCHS = 5
 MAX_RUNS_PER_FAMILY = 2
@@ -442,6 +443,20 @@ def _cached_tensorboard_runs() -> list[dict[str, Any]]:
                 except Exception as exc:
                     logger.warning("Skipping TensorBoard run %s: %s", run_dir, exc)
 
+    if not parsed and TELEMETRY_SNAPSHOT_PATH.is_file():
+        try:
+            snap = json.loads(TELEMETRY_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+            snap_runs = snap.get("runs") if isinstance(snap, dict) else None
+            if isinstance(snap_runs, list):
+                parsed = [
+                    r for r in snap_runs
+                    if isinstance(r, dict) and r.get("family") in active_families
+                ]
+                for r in parsed:
+                    r.setdefault("_mtime", 0.0)
+        except (OSError, ValueError):
+            pass
+
     parsed.sort(key=lambda r: (r["best_val_top10"] or -1.0, r["_mtime"]), reverse=True)
     kept: list[dict[str, Any]] = []
     per_family: dict[str, int] = {}
@@ -499,6 +514,14 @@ def _cached_dataset_overview() -> dict[str, Any]:
             out["train_states"] = out["game_states_total"] - out["val_states"]
         except Exception as exc:
             logger.warning("Failed reading game_states parquet: %s", exc)
+    if not out["available"] and TELEMETRY_SNAPSHOT_PATH.is_file():
+        try:
+            snap = json.loads(TELEMETRY_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+            snap_ds = snap.get("dataset") if isinstance(snap, dict) else None
+            if isinstance(snap_ds, dict) and snap_ds.get("available"):
+                out.update(snap_ds)
+        except (OSError, ValueError):
+            pass
     return out
 
 
