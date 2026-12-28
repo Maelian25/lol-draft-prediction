@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { useEffect, useMemo } from 'react'
+import { Component, lazy, Suspense, useEffect, useMemo, type ErrorInfo, type ReactNode } from 'react'
 import {
   BrowserRouter,
   Navigate,
@@ -13,11 +13,60 @@ import { DraftSummaryModal } from './components/DraftSummaryModal'
 import { TopNav } from './components/TopNav'
 import { AuthProvider } from './context/AuthContext'
 import { DraftProvider, useDraft } from './context/DraftContext'
-import { AccountPage } from './pages/AccountPage'
-import { ArenaPage } from './pages/ArenaPage'
-import { ChampionsPage } from './pages/ChampionsPage'
-import { DraftLivePage } from './pages/DraftLivePage'
-import { ModelsPage } from './pages/ModelsPage'
+
+const AccountPage = lazy(() =>
+  import('./pages/AccountPage').then((module) => ({ default: module.AccountPage }))
+)
+const ArenaPage = lazy(() =>
+  import('./pages/ArenaPage').then((module) => ({ default: module.ArenaPage }))
+)
+const ChampionsPage = lazy(() =>
+  import('./pages/ChampionsPage').then((module) => ({ default: module.ChampionsPage }))
+)
+const DraftLivePage = lazy(() =>
+  import('./pages/DraftLivePage').then((module) => ({ default: module.DraftLivePage }))
+)
+const ModelsPage = lazy(() =>
+  import('./pages/ModelsPage').then((module) => ({ default: module.ModelsPage }))
+)
+
+function RouteLoadingFallback({ label }: { label: string }) {
+  return (
+    <div className="route-loading" role="status" aria-live="polite">
+      <span className="route-loading-spinner" aria-hidden="true" />
+      <span className="visually-hidden">{label}</span>
+    </div>
+  )
+}
+
+class RouteErrorBoundary extends Component<
+  { children: ReactNode; message: string; retryLabel: string },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Failed to load route', error, info)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="route-error" role="alert">
+          <p>{this.props.message}</p>
+          <button className="btn btn-primary" type="button" onClick={() => window.location.reload()}>
+            {this.props.retryLabel}
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 const pageVariants = {
   initial: { opacity: 0, y: 10 },
@@ -186,14 +235,22 @@ function AppRoutesShell() {
             exit="exit"
             style={{ display: 'flex', flexDirection: 'column', flex: 1 }}
           >
-            <Routes location={location}>
-              <Route path="/" element={<DraftLivePage />} />
-              <Route path="/arena" element={<ArenaPage />} />
-              <Route path="/champions" element={<ChampionsPage />} />
-              <Route path="/models" element={<ModelsPage />} />
-              <Route path="/account" element={<AccountPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <RouteErrorBoundary
+              key={location.pathname}
+              message={t.routeLoadError}
+              retryLabel={t.routeRetry}
+            >
+              <Suspense fallback={<RouteLoadingFallback label={t.loading} />}>
+                <Routes location={location}>
+                  <Route path="/" element={<DraftLivePage />} />
+                  <Route path="/arena" element={<ArenaPage />} />
+                  <Route path="/champions" element={<ChampionsPage />} />
+                  <Route path="/models" element={<ModelsPage />} />
+                  <Route path="/account" element={<AccountPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
+            </RouteErrorBoundary>
           </motion.div>
         </AnimatePresence>
       </main>
